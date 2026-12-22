@@ -613,7 +613,6 @@ void list_close(void)
 byte list_open(void)
 {
     byte d = dev;
-    byte links = LINKS_NO;
     byte c;
 
     list_close();
@@ -623,12 +622,6 @@ byte list_open(void)
     list_full = 0;
     bad_talks = 0;
 
-    if (is_web() && path[0] == 'h') {
-        links = links_open();
-        if (links == LINKS_OK)
-            return 0;
-        /* Else it could be a listing made for Meatloaf, or an error */
-    }
     if (is_web() && path[0] == 'd') {
         /* Mode 6 = directory, translation $80 = long names */
         d = DEV_NETWORK;
@@ -671,15 +664,31 @@ byte list_open(void)
         io_untalk();
         if (c == 0x01)
             return 0;
-        if (is_web() && links == LINKS_NO) {
-            src = SRC_HTML;
-            html_state = 0;
-            return 0;
-        }
         list_close();
-        strcpy(status, is_web() ? "No files in this page"
-                                : "Not a directory");
-        return 1;
+        if (!is_web()) {
+            strcpy(status, "Not a directory");
+            return 1;
+        }
+        /* A page. Only now, since servers made for Meatloaf give a listing to
+           a plain request, and may not like the one of links_open */
+        c = links_open();
+        if (c == LINKS_OK)
+            return 0;
+        if (c == LINKS_NONE) {
+            strcpy(status, "No files in this page");
+            return 1;
+        }
+        /* Read it all, from the start */
+        list_sa = 0;
+        if (cbm_open(LFN_DATA, d, 0, web_url(""))) {
+            cbm_k_close(LFN_DATA);
+            strcpy(status, "Device not present");
+            return 1;
+        }
+        src = SRC_HTML;
+        html_state = 0;
+        lfn_open = 1;
+        return 0;
     }
     io_untalk();
     list_close();
