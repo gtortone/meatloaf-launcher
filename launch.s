@@ -1,0 +1,269 @@
+; LOAD a program and RUN it as BASIC would do.
+;
+; The LOAD overwrites the launcher, so it is done from the cassette buffer.
+; If nothing was loaded yet (file not found...) the launcher is still there and
+; gets control back.
+
+        .export         _launch_load, _launch_fast
+        .export         _bar_step, _bar_pages, _bar_chars
+        .import         popa
+        .import         io_base, io_low, io_fix
+        .importzp       ptr1
+
+        .include        "fastio.inc"
+
+SETMSG  = $FF90
+UNTLK   = $FFAB
+SETLFS  = $FFBA
+SETNAM  = $FFBD
+CLOSE   = $FFC3
+LOAD    = $FFD5
+CINT    = $FF81
+
+VARTAB  = $2D                   ; end of the BASIC program
+BASIC   = $0801
+EAL     = $AE                   ; load address
+TEMP    = $A5                   ; free when the cassette is not used
+LFN     = 2                     ; LFN_DATA
+
+BAR     = $07C0 + 8             ; progress bar in the last row, 25 characters
+DIGITS  = $07C0 + 34            ; three digits after it
+DIGCOL  = DIGITS + $D400        ; their colors
+
+BARCODE = $02A7                 ; free memory for what draws the bar
+BARCODE_MAX = $0300 - BARCODE
+STUB    = $0334
+STUB_MAX = $03FC - STUB
+
+        .code
+
+; void __fastcall__ launch_fast (unsigned addr);
+; The file is open, the drive is talking JiffyDOS and the load address was read
+_launch_fast:
+        sta     EAL
+        stx     EAL+1
+        lda     io_base
+        sta     f_base+1 - f_run + fast_stub
+        lda     io_low
+        sta     f_low+1 - f_run + fast_stub
+        lda     io_fix
+        sta     f_fix+1 - f_run + fast_stub
+        cpx     #>BASIC
+        bcs     @bar
+        lda     #$A0            ; loaded so low that it could be over the code
+        sta     f_page - f_run + fast_stub      ; of the bar: LDY #0, NOP
+        lda     #0
+        sta     f_page+1 - f_run + fast_stub
+        lda     #$EA
+        sta     f_page+2 - f_run + fast_stub
+        bne     @load
+@bar:   ldx     #bar_size
+@copyb: lda     bar_stub-1,x
+        sta     BARCODE-1,x
+        dex
+        bne     @copyb
+@load:  ldx     #fast_size
+@copy:  lda     fast_stub-1,x
+        sta     STUB-1,x
+        dex
+        bne     @copy
+        jmp     STUB
+
+; unsigned char __fastcall__ launch_load (unsigned char d, const char *name);
+; With the LOAD of the KERNAL, or of a cartridge that replaces it
+_launch_load:
+        sta     s_name+1 - s_run + slow_stub
+        stx     s_name+3 - s_run + slow_stub
+        sta     ptr1
+        stx     ptr1+1
+        ldy     #$FF
+@len:   iny
+        lda     (ptr1),y
+        bne     @len
+        sty     s_len+1 - s_run + slow_stub
+        jsr     popa
+        sta     s_dev+1 - s_run + slow_stub
+
+        ldx     #slow_size
+@copy:  lda     slow_stub-1,x
+        sta     STUB-1,x
+        dex
+        bne     @copy
+        jsr     STUB
+        ldx     #0
+        rts
+
+; Start the program: X, Y = end address
+.macro  START
+        .local  end_lo, end_hi, ready
+        stx     end_lo+1
+        sty     end_hi+1
+        lda     #0
+        jsr     SETMSG
+        jsr     CINT            ; default screen and colors
+        jsr     $E3BF           ; init the BASIC zero page
+end_lo: lda     #0
+        sta     VARTAB
+end_hi: lda     #0
+        sta     VARTAB+1
+        lda     BASIC
+        ora     BASIC+1
+        beq     ready
+        jsr     $A533           ; relink the lines
+        jsr     $A659           ; CLR, start of the program
+        jmp     $A7AE           ; RUN
+ready:  jsr     $A644           ; not a BASIC program: NEW and READY.
+        jmp     $E386
+.endmacro
+
+        .data
+
+fast_stub:
+        .org    STUB
+f_run:  sei
+        ldy     #0
+        sty     BASIC           ; to see if something is loaded here
+        sty     BASIC+1
+f_loop: WAIT_BYTE
+f_base: lda     #0
+        sta     PORT            ; time 0
+f_low:  ldx     #0              ; 2
+        nop                     ; 12
+        nop
+        nop
+        nop
+        nop
+        READ_BITS               ; 48
+f_fix:  eor     #0              ; 50
+        sta     TEMP            ; 53
+        nop                     ; 55
+        lda     PORT            ; 59
+        stx     PORT            ; 63
+        asl                     ; C = DATA, N = CLK
+        bmi     f_last
+        lda     TEMP
+        sta     (EAL),y
+        inc     EAL
+        bne     f_loop
+        inc     EAL+1
+f_page: jsr     BARCODE         ; gives Y = 0 and Z = 1
+        beq     f_loop
+
+f_last: lda     #$37
+        sta     $01
+        bcs     f_error
+        lda     TEMP
+        sta     (EAL),y
+        jsr     f_close
+        ldx     EAL
+        ldy     EAL+1
+        inx
+        bne     f_go
+        iny
+f_go:   START
+
+f_close:
+        jsr     UNTLK
+        lda     #LFN
+        cli
+        jmp     CLOSE
+
+f_error:                        ; the launcher is not there anymore
+        jsr     f_close
+        jsr     CINT
+        jsr     $E3BF
+        jsr     $A644           ; NEW
+        ldx     #$FF            ; no line number in the message
+        stx     $3A
+        ldx     #$1D            ; ?LOAD ERROR
+        jmp     ($0300)
+f_end:
+        .reloc
+fast_size = f_end - f_run
+        .assert fast_size <= STUB_MAX, error, "stub too big"
+
+; Every page the bar goes on by bar_step / bar_pages: 100 / pages of the file
+; for a percentage, 1 / 4 for the kilobytes when the size is not known
+bar_stub:
+        .org    BARCODE
+b_run:
+b_acc:  lda     #0
+        clc
+b_step: adc     #100
+        bcs     b_sub
+b_more: cmp     b_pages
+        bcc     b_save
+b_sub:  sbc     b_pages         ; C = 1
+        pha
+
+b_left: lda     #100            ; the size is rounded: never over 100
+        beq     b_next
+        dec     b_left+1
+        ldy     #2              ; add 1 to the number
+b_dig:  lda     #7              ; COL_DIR: leading zeros are hidden in black
+        sta     DIGCOL,y
+        ldx     DIGITS,y
+        inx
+        txa
+        cpx     #'9'+1
+        bcc     b_put
+        lda     #'0'
+b_put:  sta     DIGITS,y
+        dey
+        bcs     b_dig
+
+b_phase:
+        ldx     #0              ; and two pixels to the bar
+        lda     b_chars,x
+b_cell: sta     BAR
+        inx
+        cpx     #4
+        bcc     b_same
+        ldx     #0
+        inc     b_cell+1
+b_same: stx     b_phase+1
+b_next: pla
+        jmp     b_more
+
+b_save: sta     b_acc+1
+        ldy     #0
+        rts
+b_pages: .byte  1
+b_chars: .byte  $74, $61, $EA, $A0
+b_end:
+        .reloc
+bar_size = b_end - b_run
+        .assert bar_size <= BARCODE_MAX, error, "bar code too big"
+
+; Set by the C code before launch_fast
+_bar_step  = b_step+1 - b_run + bar_stub
+_bar_pages = b_pages - b_run + bar_stub
+_bar_chars = b_chars - b_run + bar_stub
+
+slow_stub:
+        .org    STUB
+s_run:  lda     #$37            ; BASIC ROM on: fast loaders may expect it
+        sta     $01
+        lda     #0
+        sta     BASIC
+        sta     BASIC+1
+        jsr     SETMSG
+s_dev:  ldx     #8
+        lda     #1
+        tay                     ; load to the address in the file
+        jsr     SETLFS
+s_len:  lda     #0
+s_name: ldx     #0
+        ldy     #0
+        jsr     SETNAM
+        lda     #0
+        jsr     LOAD
+        bcs     s_fail
+        START
+s_fail: ldx     #$36            ; the launcher runs with BASIC ROM off
+        stx     $01
+        rts
+s_end:
+        .reloc
+slow_size = s_end - s_run
+        .assert slow_size <= STUB_MAX, error, "stub too big"

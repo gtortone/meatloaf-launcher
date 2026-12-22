@@ -1,0 +1,819 @@
+/*
+ * Meatloaf Launcher: a list of favorite URLs and a browser for what is behind
+ * them.
+ *
+ * path is the URL shown at the top. For what the drive can browse, its current
+ * directory follows path with relative CDs (the command channel is short). For
+ * web servers the drive is not moved and files are opened by complete URL,
+ * until a disk image or an archive is entered: from there on it is the drive.
+ */
+
+#include <stdlib.h>
+#include <string.h>
+#include <cbm.h>
+#include "launcher.h"
+
+#define MAX_DEPTH  16
+#define PATH_MAX   250
+
+enum { SCREEN_FAVS, SCREEN_BROWSE };
+
+static byte screen;
+static byte loading;
+static unsigned sel;            /* selected line */
+static unsigned first;          /* first line shown */
+static byte fav_sel;
+
+static byte root_len;           /* path up to here is the favorite */
+static byte depth;
+static unsigned saved_sel[MAX_DEPTH];
+static unsigned want_sel;       /* line to select when it gets loaded */
+static unsigned drawn_count;
+
+static byte confirm;            /* key already pressed once */
+
+static char edit_name[FAV_NAME_MAX + 1];
+static char edit_url[FAV_URL_MAX + 1];
+
+static const byte kind_color[] = {
+    COL_DIR, COL_IMAGE, COL_IMAGE, COL_DIR, COL_RUN, COL_DIM
+};
+
+/* ---- Drawing --------------------------------------------------------------- */
+
+static unsigned count(void)
+{
+    return screen == SCREEN_FAVS ? fav_count : entry_count;
+}
+
+static void draw_title(void)
+{
+    static char title[41] = " Meatloaf Launcher             drive    ";
+
+    title[37] = dev >= 10 ? '1' : ' ';
+    title[38] = '0' + dev % 10;
+    scr_color = COL_FRAME;
+    scr_rev = 0x80;
+    scr_put(0, ROW_TITLE, 40, title);
+    scr_rev = 0;
+}
+
+static void draw_path(void)
+{
+    const char *s = screen == SCREEN_FAVS ? "Favorites" : path;
+    byte len = strlen(s);
+
+    scr_rev = 0;
+    scr_color = COL_FRAME;
+    scr_put(0, ROW_PATH, 40, len > 40 ? s + len - 40 : s);
+    if (len > 40)
+        scr_put(0, ROW_PATH, 2, "..");
+}
+
+static void __fastcall__ draw_row(unsigned i)
+{
+    byte y = ROW_LIST + (byte)(i - first);
+    Entry *e;
+
+    if (i >= count()) {
+        scr_clear_rows(y, 1);
+        return;
+    }
+    scr_rev = i == sel ? 0x80 : 0;
+    if (screen == SCREEN_FAVS) {
+        scr_color = COL_TEXT;
+        scr_put(0, y, 40, fav_name(i));
+    } else {
+        e = entry(i);
+        scr_color = kind_color[e->kind];
+        scr_put(0, y, 31, show_name(e->name));
+        scr_put(31, y, 6, e->kind == K_DIR || e->blocks == NO_BLOCKS
+                          ? "" : utoa5(e->blocks));
+        scr_put(37, y, 3, e->type);
+    }
+    scr_rev = 0;
+}
+
+static void draw_info(void)
+{
+    static char info[41];
+    const char *s = "";
+    byte len;
+
+    if (screen == SCREEN_BROWSE) {
+        strcpy(info, utoa5(entry_count));
+        strcat(info, list_full ? " files, memory full" :
+                     loading   ? " files, loading..."  : " files");
+        if (filter[0]) {
+            strcat(info, "  /");
+            strncat(info, filter, 12);
+        }
+        if (entry_count)
+            s = show_name(entry(sel)->name);
+    } else {
+        info[0] = 0;
+        if (fav_count)
+            s = fav_url((byte)sel);
+    }
+    scr_color = COL_FRAME;
+    scr_put(0, ROW_INFO, 40, info);
+    scr_color = COL_TEXT;
+    len = strlen(s);
+    scr_put(0, ROW_NAME, 40, s);
+    if (len > 40)
+        s += 40;
+    else
+        s = "";
+    scr_put(0, ROW_NAME + 1, 40, s);
+}
+
+static void draw_help(void)
+{
+    scr_status(screen == SCREEN_FAVS
+        ? "RET open  A add  E edit  D del  F3 drive"
+        : "RET open F1 run F5 fav F7 home / find", COL_DIM);
+    confirm = 0;
+}
+
+static void draw_list(void)
+{
+    byte i;
+
+    for (i = 0; i < LIST_ROWS; ++i)
+        draw_row(first + i);
+    drawn_count = entry_count;
+}
+
+static void draw_all(void)
+{
+    draw_title();
+    draw_path();
+    draw_list();
+    draw_info();
+    draw_help();
+}
+
+static void busy(void)
+{
+    scr_status("Please wait...", COL_DIR);
+}
+
+/* Reason of the last error, as given by Meatloaf */
+static void show_error(void)
+{
+    scr_status(status[0] ? status : "Error", COL_ERROR);
+}
+
+static void __fastcall__ select(unsigned i)
+{
+    unsigned n = count();
+    unsigned old = sel;
+
+    if (!n)
+        return;
+    if (i >= n)
+        i = n - 1;
+    sel = i;
+    want_sel = 0;
+    if (i < first || i >= first + LIST_ROWS) {
+        /* Not line by line: redrawing it all is slow */
+        first = i > LIST_ROWS / 2 ? i - LIST_ROWS / 2 : 0;
+        draw_list();
+    } else if (i != old) {
+        draw_row(old);
+        draw_row(i);
+    }
+    draw_info();
+    if (confirm)
+        draw_help();
+}
+
+/* ---- Moving around ----------------------------------------------------------- */
+
+static void show_favs(void)
+{
+    list_close();
+    loading = 0;
+    filter[0] = 0;
+    screen = SCREEN_FAVS;
+    sel = fav_sel;
+    if (sel >= fav_count)
+        sel = fav_count ? fav_count - 1 : 0;
+    first = sel >= LIST_ROWS ? sel - LIST_ROWS / 2 : 0;
+    draw_all();
+}
+
+/* List path, the drive is already there. want is the line to select */
+static byte __fastcall__ load_list(unsigned want)
+{
+    byte r;
+
+    screen = SCREEN_BROWSE;
+    sel = first = 0;
+    scan_path();
+    r = list_open();            /* clears the entries */
+    loading = !r;
+    draw_all();
+    want_sel = want;
+    if (r)
+        show_error();
+    return r;
+}
+
+/* Move the drive to path from anywhere */
+static byte cd_path(void)
+{
+    byte len = strlen(path);
+    byte r = 0;
+
+    if (is_web())
+        return 0;
+    if (path[0] == '/') {
+        r = ml_cmd("cd", cd_root);
+        if (r || len == 1)
+            return r;
+    }
+    /* No slash at the end, unless it is all there is after the scheme */
+    if (path[len - 2] != '/')
+        path[len - 1] = 0;
+    r = ml_cmd("cd", web_url(""));
+    path[len - 1] = '/';
+    return r;
+}
+
+/* Name of a file for a CD or a LOAD in the current directory of the drive */
+static char * __fastcall__ drive_name(const char *name)
+{
+    /* Special as first character of a name: _ ^ $ # @ : */
+    static const char special[] = {
+        CH_LEFTARROW, CH_UPARROW, 0x24, 0x23, 0x40, 0x3A, 0
+    };
+    static char b[256];
+    char *p = b;
+
+    if (cont_kind == K_DISK) {
+        /* These would be taken as separators: let the drive match any */
+        strcpy(b, name);
+        for (; *p; ++p)
+            if (*p == ',' || *p == '/' || *p == ':')
+                *p = '?';
+    } else {
+        if (!cont_pos && strchr(special, name[0])) {
+            *p++ = '.';
+            *p++ = '/';
+        }
+        strcpy(p, name);
+    }
+    return b;
+}
+
+static byte __fastcall__ cd_name(const char *name)
+{
+    return ml_cmd("cd", is_web() ? web_url(name) : drive_name(name));
+}
+
+/* Add a name to path */
+static byte __fastcall__ push(const char *name)
+{
+    if (strlen(path) + strlen(name) + 1 > PATH_MAX) {
+        strcpy(status, "Path too long");
+        return 0;
+    }
+    strcat(path, name);
+    strcat(path, "/");
+    return 1;
+}
+
+/* Prepare the bar for a file of some blocks, or a count of kilobytes if the
+   size is not known */
+static void __fastcall__ draw_bar(unsigned blocks)
+{
+    static byte * const colors = (byte *)(0xD800 + ROW_STATUS * 40);
+
+    /* The zeros stay black until the number gets there */
+    scr_status("Loading                           000", COL_DIR);
+    colors[34] = colors[35] = 0;
+    scr_color = COL_DIR;
+    if (blocks == NO_BLOCKS || blocks > 254) {
+        scr_put(37, ROW_STATUS, 3, " KB");
+        memset(bar_chars, 0x20, 4);
+        bar_step = 1;
+        bar_pages = 4;
+        return;
+    }
+    scr_put(37, ROW_STATUS, 1, "%");
+    memset((byte *)(0x0400 + ROW_STATUS * 40 + 8), 0x64, 25);
+    if (cont_kind == K_DISK)
+        blocks -= blocks >> 7;  /* 254 bytes each */
+    else
+        ++blocks;               /* rounded down */
+    bar_step = 100;
+    bar_pages = blocks ? blocks : 1;
+}
+
+static void __fastcall__ launch(const char *name, unsigned blocks)
+{
+    unsigned addr;
+    char type[4];
+
+    scr_clear_rows(ROW_INFO, 4);
+    scr_color = COL_TEXT;
+    scr_put(0, ROW_NAME, 40, show_name(name));
+    scr_status("Loading...", COL_DIR);
+    list_close();
+    loading = 0;
+
+    if (is_web()) {
+        /* For the progress bar. A CRT goes to the cartridge, without a bar */
+        classify_name(name, type);
+        if (blocks == NO_BLOCKS && fast_drive && memcmp(type, "crt", 3) != 0)
+            blocks = web_size(name);
+        name = web_url(name);
+    } else {
+        if (!cont_pos && strchr(name, ',')) {
+            /* A comma ends the name in an OPEN but not in a CD */
+            if (cd_name(name)) {
+                draw_info();
+                show_error();
+                return;
+            }
+            name = "*";
+        } else {
+            name = drive_name(name);
+        }
+    }
+    if (fast_drive) {
+        if (cbm_open(LFN_DATA, dev, 0, name) == 0) {
+            io_talk(dev, 0);
+            addr = io_get();
+            addr |= (unsigned)io_get() << 8;
+            if (cbm_k_readst() == 0 && io_fast) {
+                draw_bar(blocks);
+                joy_off();
+                launch_fast(addr);
+            }
+            io_untalk();
+        }
+        cbm_k_close(LFN_DATA);
+    } else {
+        joy_off();
+        launch_load(dev, name);
+        joy_on();
+    }
+
+    /* Still here: it failed */
+    scr_init();
+    ml_status(dev);
+    draw_all();
+    show_error();
+}
+
+static void __fastcall__ open_url(const char *url)
+{
+    char type[4];
+    char *p;
+    byte len;
+
+    strcpy(path, url);
+    len = strlen(path);
+    depth = 0;
+    filter[0] = 0;
+    want_sel = 0;
+
+    /* A program: run it from its directory. The host is not a file name */
+    p = strrchr(path, '/');
+    if (p && p > path && p[1] && p[-1] != '/' &&
+        classify_name(p + 1, type) == K_RUN) {
+        strcpy(edit_url, p + 1);
+        p[1] = 0;
+        scan_path();
+        root_len = strlen(path);
+        busy();
+        if (cd_path())
+            show_error();
+        else {
+            entry_count = 0;
+            screen = SCREEN_BROWSE;
+            launch(edit_url, NO_BLOCKS);
+            load_list(0);
+            show_error();
+        }
+        return;
+    }
+
+    if (path[len - 1] != '/')
+        strcat(path, "/");
+    root_len = strlen(path);
+    scan_path();
+    busy();
+    if (cd_path()) {
+        show_error();
+        return;
+    }
+    load_list(0);
+}
+
+static void enter(void)
+{
+    Entry *e = entry(sel);
+    byte len = strlen(path);
+    byte r = 0;
+
+    list_close();
+    loading = 0;
+    busy();
+    if (!is_web() || e->kind != K_DIR) {
+        if (e->kind == K_LINK && is_web()) {
+            /* Followed only by a relative CD */
+            r = ml_cmd("cd", web_url(""));
+            if (!r)
+                r = ml_cmd("cd", e->name);
+        } else {
+            r = cd_name(e->name);
+        }
+        if (!r && e->kind == K_LINK) {
+            /* Meatloaf followed the link: ask where we are */
+            ml_cmd("pwd", "");
+            strcpy(edit_url, "");
+            if (strlen(status) <= FAV_URL_MAX && status[0])
+                strcpy(edit_url, status);
+            if (edit_url[0]) {
+                open_url(edit_url);
+                return;
+            }
+            r = 1;
+        }
+    }
+    if (r || !push(e->name)) {
+        path[len] = 0;
+        draw_info();
+        show_error();
+        return;
+    }
+    if (depth < MAX_DEPTH)
+        saved_sel[depth] = sel;
+    ++depth;
+    filter[0] = 0;
+    load_list(0);
+}
+
+static void go_up(void)
+{
+    byte len = strlen(path);
+    byte r = 0;
+
+    if (len <= root_len) {
+        show_favs();
+        return;
+    }
+    list_close();
+    loading = 0;
+    busy();
+    path[len - 1] = 0;
+    strrchr(path, '/')[1] = 0;
+    scan_path();
+    if (!is_web())
+        r = ml_cmd("cd", path[1] ? cd_parent : cd_root);
+    if (depth)
+        --depth;
+    filter[0] = 0;
+    if (r) {
+        r = cd_path();          /* try with the complete path */
+        if (r) {
+            show_favs();
+            show_error();
+            return;
+        }
+    }
+    load_list(depth < MAX_DEPTH ? saved_sel[depth] : 0);
+}
+
+/* RETURN on a file, or F1 */
+static void __fastcall__ activate(byte run)
+{
+    Entry *e;
+    byte kind;
+
+    if (!count())
+        return;
+    if (screen == SCREEN_FAVS) {
+        fav_sel = sel;
+        open_url(fav_url((byte)sel));
+        return;
+    }
+    e = entry(sel);
+    kind = e->kind;
+    if (kind == K_RUN) {
+        launch(e->name, e->blocks);
+    } else if (kind == K_OTHER) {
+        if (confirm) {
+            launch(e->name, e->blocks);
+        } else {
+            scr_status("Not a known program: again to load it", COL_ERROR);
+            confirm = 1;
+        }
+    } else {
+        enter();
+        if (run && kind == K_DISK && loading) {
+            while (loading && !entry_count)     /* the first is the one of * */
+                loading = list_step();
+            launch("*", entry_count ? entry(0)->blocks : NO_BLOCKS);
+        }
+    }
+}
+
+/* ---- Favorites ------------------------------------------------------------------ */
+
+static void save_favs(void)
+{
+    byte r;
+
+    busy();
+    r = fav_save();
+    if (screen == SCREEN_FAVS) {
+        if (sel >= fav_count)
+            sel = fav_count ? fav_count - 1 : 0;
+        if (first > sel)
+            first = 0;
+    }
+    draw_all();
+    if (r)
+        show_error();
+}
+
+/* Ask name and URL and add them. 0 if canceled */
+static byte edit_fav(void)
+{
+    if (scr_input("Address:", edit_url, FAV_URL_MAX, 1) && edit_url[0] &&
+        scr_input("Name:", edit_name, FAV_NAME_MAX, 0)) {
+        if (!edit_name[0])
+            strncat(edit_name, edit_url, FAV_NAME_MAX);
+        return 1;
+    }
+    draw_all();
+    return 0;
+}
+
+/* 1 if the file was written: the drive is not where it was */
+static byte __fastcall__ add_fav(const char *url)
+{
+    if (url != edit_url)
+        strcpy(edit_url, url);
+    edit_name[0] = 0;
+    if (!edit_fav())
+        return 0;
+    if (!fav_add(edit_name, edit_url)) {
+        draw_all();
+        scr_status("Too many favorites", COL_ERROR);
+        return 0;
+    }
+    if (screen == SCREEN_FAVS)
+        sel = fav_count - 1;
+    if (sel >= first + LIST_ROWS)
+        first = sel - LIST_ROWS + 1;
+    save_favs();
+    return 1;
+}
+
+static void change_fav(void)
+{
+    static char old_name[FAV_NAME_MAX + 1];
+    byte i = sel;
+    byte n;
+
+    if (!fav_count)
+        return;
+    strcpy(edit_name, fav_name(i));
+    strcpy(edit_url, fav_url(i));
+    if (!edit_fav())
+        return;
+    /* Out and in again, then turn the list to keep the order */
+    fav_delete(i);
+    fav_add(edit_name, edit_url);
+    for (n = fav_count - 1 - i; n; --n) {
+        strcpy(old_name, fav_name(i));
+        strcpy(edit_url, fav_url(i));
+        fav_delete(i);
+        fav_add(old_name, edit_url);
+    }
+    save_favs();
+}
+
+static void no_drive(void)
+{
+    fav_count = 0;
+    show_favs();
+    scr_status("No drive found: F3 to try again", COL_ERROR);
+}
+
+static void next_drive(void)
+{
+    byte d = dev;
+    byte tries = 8;             /* all of them, the current one is the last */
+
+    busy();
+    do {
+        if (!tries--) {
+            no_drive();
+            return;
+        }
+        d = d == 15 ? 8 : d + 1;
+    } while (!ml_probe(d));
+    dev = d;
+    fav_load();
+    fav_sel = 0;
+    show_favs();
+}
+
+/* ---- Main ------------------------------------------------------------------------- */
+
+/* Jump to the next line that starts with a character */
+static void __fastcall__ jump_to(char c)
+{
+    unsigned n = count();
+    unsigned i = sel;
+    unsigned left = n;
+    const char *s;
+    char k;
+
+    while (left--) {
+        if (++i >= n)
+            i = 0;
+        s = screen == SCREEN_FAVS ? fav_name(i) : show_name(entry(i)->name);
+        k = *s;
+        if ((byte)k >= 0xC1 && (byte)k <= 0xDA)
+            k -= 0x80;
+        if (k == c) {
+            select(i);
+            return;
+        }
+    }
+}
+
+static byte __fastcall__ favs_key(byte k)
+{
+    if (k == 'd' && fav_count) {
+        if (confirm) {
+            fav_delete((byte)sel);
+            save_favs();
+        } else {
+            scr_status("Press D again to delete it", COL_ERROR);
+            confirm = 1;
+        }
+        return 1;
+    }
+    switch (k) {
+    case 'a':
+        add_fav("http://");
+        return 1;
+    case 'e':
+        change_fav();
+        return 1;
+    case KEY_F3:
+        next_drive();
+        return 1;
+    }
+    return 0;
+}
+
+static byte __fastcall__ browse_key(byte k)
+{
+    byte len;
+
+    switch (k) {
+    case CH_LEFTARROW:
+    case KEY_DEL:
+        go_up();
+        return 1;
+    case KEY_STOP:
+        if (loading) {          /* keep what is already here */
+            list_close();
+            loading = 0;
+            draw_info();
+        }
+        return 1;
+    case KEY_F1:
+        activate(1);
+        return 1;
+    case KEY_F3:
+        busy();
+        load_list(sel);
+        return 1;
+    case KEY_F5:
+        list_close();
+        loading = 0;
+        len = strlen(path);
+        if (len > FAV_URL_MAX) {
+            scr_status("Path too long", COL_ERROR);
+            return 1;
+        }
+        strcpy(edit_url, path);
+        if (len > 1 && path[len - 2] != '/')
+            edit_url[len - 1] = 0;
+        if (add_fav(edit_url))
+            cd_path();
+        return 1;
+    case KEY_F7:
+        show_favs();
+        return 1;
+    case '/':
+        list_close();
+        loading = 0;
+        if (scr_input("Show only names with:", filter, 16, 0)) {
+            busy();
+            load_list(0);
+        } else {
+            draw_all();
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static void __fastcall__ handle_key(byte k)
+{
+    byte done;
+
+    /* Not a ?: in the if: cc65 up to 2.19 tests the wrong flags */
+    if (screen == SCREEN_FAVS)
+        done = favs_key(k);
+    else
+        done = browse_key(k);
+    if (done)
+        return;
+    switch (k) {
+    case KEY_RETURN:
+        activate(0);
+        break;
+    case KEY_UP:
+        if (sel)
+            select(sel - 1);
+        break;
+    case KEY_DOWN:
+        select(sel + 1);
+        break;
+    case KEY_LEFT:
+        select(sel > LIST_ROWS ? sel - LIST_ROWS : 0);
+        break;
+    case KEY_RIGHT:
+        select(sel + LIST_ROWS);
+        break;
+    case KEY_HOME:
+        select(0);
+        break;
+    case KEY_CLR:
+        select(count() - 1);
+        break;
+    default:
+        if (k > ' ' && k < 0x60)
+            jump_to(k);
+    }
+}
+
+/* Load some more of the directory and show it */
+static void load_more(void)
+{
+    byte old_loading = loading;
+
+    loading = list_step();
+    if (entry_count != drawn_count) {
+        if (drawn_count < first + LIST_ROWS)
+            draw_row(entry_count - 1);
+        ++drawn_count;
+        if (drawn_count == 1 || (drawn_count & 7) == 0)
+            draw_info();
+    }
+    if (want_sel && want_sel < entry_count)
+        select(want_sel);
+    if (old_loading && !loading) {
+        draw_info();
+        if (!entry_count)
+            scr_status(filter[0] ? "No matching files" : "No files here",
+                       COL_ERROR);
+    }
+}
+
+void main(void)
+{
+    byte k;
+
+    scr_init();
+    joy_on();
+    list_init();
+    draw_title();
+    busy();
+    if (!ml_find()) {
+        no_drive();
+    } else {
+        fav_load();
+        show_favs();
+    }
+
+    for (;;) {
+        if (loading)
+            load_more();
+        k = cbm_k_getin();
+        if (k)
+            handle_key(k);
+    }
+}

@@ -1,0 +1,14 @@
+# Build products
+*.o
+*.map
+*.lbl
+*.lst
+*.prg
+*.crt
+cartboot.bin
+
+# Editors
+*~
+*.swp
+.vscode/
+.idea/
