@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Gennaro Tortone
+ * SPDX-License-Identifier: MIT */
+
 /*
  * Meatloaf Launcher for the Commodore 64
  *
@@ -23,6 +26,7 @@ typedef unsigned char byte;
 #define KEY_DEL       0x14
 #define KEY_RIGHT     0x1D
 #define KEY_F1        0x85
+#define KEY_SH_RETURN 0x8D
 #define KEY_F3        0x86
 #define KEY_F5        0x87
 #define KEY_F7        0x88
@@ -62,7 +66,7 @@ extern byte scr_color, scr_rev;
 void __fastcall__ scr_clear_rows(byte y, byte n);
 void __fastcall__ scr_status(const char *s, byte color);
 /* Edit buf (max characters). Returns 1 on RETURN, 0 on RUN/STOP.
-   With is_url set, F1 cycles the URL scheme */
+   With is_url set, F3 cycles the URL scheme */
 byte scr_input(const char *prompt, char *buf, byte max, byte is_url);
 char *utoa5(unsigned v);        /* right aligned in 5 characters */
 

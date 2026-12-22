@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Gennaro Tortone
+ * SPDX-License-Identifier: MIT */
+
 /* Command channel of a Meatloaf drive */
 
 #include <string.h>

@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Gennaro Tortone
+ * SPDX-License-Identifier: MIT */
+
 /*
  * Favorites, kept in LAUNCHER.CFG in the root of the Meatloaf flash.
  * Plain ASCII, one "name|url" per line, so it can be edited from a PC too.

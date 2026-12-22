@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Gennaro Tortone
+ * SPDX-License-Identifier: MIT */
+
 /*
  * Meatloaf Launcher: a list of favorite URLs and a browser for what is behind
  * them.
@@ -130,8 +133,8 @@ static void draw_info(void)
 static void draw_help(void)
 {
     scr_status(screen == SCREEN_FAVS
-        ? "RET open  A add  E edit  D del  F3 drive"
-        : "RET open F1 run F5 fav F7 home / find", COL_DIM);
+        ? "F1 help  A add  E edit  D del  F3 drive"
+        : "F1 help  F3 reload  F5 fav  F7 home", COL_DIM);
     confirm = 0;
 }
 
@@ -488,7 +491,7 @@ static void go_up(void)
     load_list(depth < MAX_DEPTH ? saved_sel[depth] : 0);
 }
 
-/* RETURN on a file, or F1 */
+/* RETURN on a file, or SHIFT+RETURN (run) */
 static void __fastcall__ activate(byte run)
 {
     Entry *e;
@@ -652,14 +655,18 @@ static void __fastcall__ jump_to(char c)
 
 static byte __fastcall__ favs_key(byte k)
 {
-    if (k == 'd' && fav_count) {
-        if (confirm) {
+    if (confirm) {              /* D was pressed: any other key is a no */
+        if (k == 'd') {
             fav_delete((byte)sel);
             save_favs();
         } else {
-            scr_status("Press D again to delete it", COL_ERROR);
-            confirm = 1;
+            draw_help();
         }
+        return 1;
+    }
+    if (k == 'd' && fav_count) {
+        scr_status("Delete it?   D=yes   RUN/STOP=no", COL_ERROR);
+        confirm = 1;
         return 1;
     }
     switch (k) {
@@ -692,7 +699,7 @@ static byte __fastcall__ browse_key(byte k)
             draw_info();
         }
         return 1;
-    case KEY_F1:
+    case KEY_SH_RETURN:
         activate(1);
         return 1;
     case KEY_F3:
@@ -730,9 +737,58 @@ static byte __fastcall__ browse_key(byte k)
     return 0;
 }
 
+/* All the keys, on a screen of its own. A directory that is loading waits */
+static void show_help(void)
+{
+    /* One string for each row from the third, "" is an empty row. A row that
+       does not start with a space is a title */
+    static const char * const help[] = {
+        "Everywhere",
+        " CRSR HOME CLR   move, right/left: page",
+        " RETURN          open or run",
+        " F7              favorites (home)",
+        "",
+        "Favorites",
+        " A  E  D         add, edit, delete",
+        " F3              next drive",
+        "",
+        "Directories",
+        " DEL             parent directory",
+        " letter          next name with it",
+        " /               find: show only some",
+        " SHIFT+RETURN    run a disk image",
+        " F3              reload",
+        " F5              add to the favorites",
+        " RUN/STOP        stop loading",
+        "",
+        "Joystick (port 1 or 2)",
+        " fire            open or run",
+        " fire + left     parent directory"
+    };
+    byte i;
+
+    draw_title();
+    scr_clear_rows(1, 24);
+    for (i = 0; i < sizeof(help) / sizeof(help[0]); ++i) {
+        scr_color = help[i][0] == ' ' ? COL_TEXT : COL_DIR;
+        scr_put(0, i + 2, 40, help[i]);
+    }
+    scr_status("Press a key", COL_DIM);
+    scr_color = COL_FRAME;
+    scr_put(16, ROW_STATUS, 24, "(c) 2026 Gennaro Tortone");
+    while (!cbm_k_getin()) ;
+    scr_clear_rows(1, 24);
+    draw_all();
+}
+
 static void __fastcall__ handle_key(byte k)
 {
     byte done;
+
+    if (k == KEY_F1 && !(confirm && screen == SCREEN_FAVS)) {
+        show_help();
+        return;
+    }
 
     /* Not a ?: in the if: cc65 up to 2.19 tests the wrong flags */
     if (screen == SCREEN_FAVS)

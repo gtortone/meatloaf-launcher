@@ -1,3 +1,6 @@
+; Copyright (c) 2026 Gennaro Tortone
+; SPDX-License-Identifier: MIT
+
 ; Joysticks in both ports, turned into keys in the KERNAL keyboard buffer.
 ;
 ; They are read in the interrupt, so nothing is lost while the program waits

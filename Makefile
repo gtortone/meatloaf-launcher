@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Gennaro Tortone
+# SPDX-License-Identifier: MIT
+
 # Needs cc65 (https://cc65.github.io) and, for the CRT, python3
 
 CL65   ?= cl65

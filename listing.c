@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Gennaro Tortone
+ * SPDX-License-Identifier: MIT */
+
 /*
  * Directory listings, loaded a bit at a time so that the user can move around
  * while the rest is still coming over the serial bus.

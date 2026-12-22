@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Gennaro Tortone
+ * SPDX-License-Identifier: MIT */
+
 /* Screen output and the line editor */
 
 #include <string.h>
@@ -130,7 +133,7 @@ byte scr_input(const char *prompt, char *buf, byte max, byte is_url)
     scr_rev = 0;
     scr_color = COL_DIR;
     scr_put(0, ROW_INFO, 40, prompt);
-    scr_status(is_url ? "RETURN=ok  STOP=cancel  F1=scheme"
+    scr_status(is_url ? "RETURN=ok  STOP=cancel  F3=scheme"
                       : "RETURN=ok  STOP=cancel", COL_DIM);
 
     for (;;) {
@@ -174,7 +177,7 @@ byte scr_input(const char *prompt, char *buf, byte max, byte is_url)
             *buf = 0;
             len = pos = 0;
             break;
-        case KEY_F1:
+        case KEY_F3:
             if (is_url) {
                 next_scheme(buf, max);
                 pos = len = strlen(buf);

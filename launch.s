@@ -1,3 +1,6 @@
+; Copyright (c) 2026 Gennaro Tortone
+; SPDX-License-Identifier: MIT
+
 ; LOAD a program and RUN it as BASIC would do.
 ;
 ; The LOAD overwrites the launcher, so it is done from the cassette buffer.

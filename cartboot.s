@@ -1,3 +1,6 @@
+; Copyright (c) 2026 Gennaro Tortone
+; SPDX-License-Identifier: MIT
+
 ; Bank 0 of the CRT version (Magic Desk): copy the PRG from the next banks to
 ; RAM, switch the cartridge off and RUN it. mkcrt.py appends the PRG.
 ;

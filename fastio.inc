@@ -1,3 +1,6 @@
+; Copyright (c) 2026 Gennaro Tortone
+; SPDX-License-Identifier: MIT
+
 ; JiffyDOS receiver, shared by fastio.s and by the loader in launch.s
 
 PORT     = $DD00                ; bits 7, 6: DATA and CLK as they are

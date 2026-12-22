@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Gennaro Tortone
+# SPDX-License-Identifier: MIT
+
 """Build a Magic Desk CRT (type 19) that copies a PRG to RAM and runs it.
 
 usage: mkcrt.py cartboot.bin mll64.prg mll64.crt

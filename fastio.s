@@ -1,3 +1,6 @@
+; Copyright (c) 2026 Gennaro Tortone
+; SPDX-License-Identifier: MIT
+
 ; Reading from the serial bus with the JiffyDOS protocol.
 ;
 ; The drive tells by itself if it knows the protocol, at each TALK: if it does
