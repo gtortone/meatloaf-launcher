@@ -4,6 +4,11 @@ A browser and program launcher for the Commodore 64 with a
 [Meatloaf](https://github.com/idolpx/meatloaf) drive. Keep a list of favorite
 addresses, browse them, enter disk images and archives, run programs.
 
+| | |
+|:---:|:---:|
+| ![Favorites](images/favorites.png)<br>Favorites | ![Browser](images/browser.png)<br>A directory |
+| ![Loading](images/loading.png)<br>Loading a program | ![Help](images/help.png)<br>Help (F1) |
+
 ## Build
 
     make
