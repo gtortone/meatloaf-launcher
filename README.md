@@ -25,7 +25,7 @@ needs [cc65](https://cc65.github.io) and python3, and gives:
 |---|---|
 | `/`, `/sd/...`, `mdns://` | `$` of the drive |
 | `tnfs://` `ftp://` `smb://` `nfs://` `sftp://` `afp://` ... | `$` of the drive |
-| `http://` `https://` | links in the index page of the server (Apache, nginx, python, http-server...), or the listing of servers made for Meatloaf |
+| `http://` `https://` | a [Meatloaf server or JSON](#web-servers) from the server |
 | `dav://` `davs://` | WebDAV over http/https: PROPFIND from the network device (16) |
 
 User and password go in the address: `ftp://user:password@host/dir`.
@@ -61,6 +61,33 @@ SHIFT + up arrow types `~`.
 Favorites are saved in `/launcher.cfg` on the Meatloaf flash, a text file with
 one `name|address` per line.
 
+## Web servers
+
+Every web server has its own page for the files of a directory, so the launcher
+does not read those pages (HTML). The server has to give one of these two lists:
+
+**Meatloaf server**: Apache or IIS with the PHP script of Meatloaf, see
+[Meatloaf Server Setup](https://github.com/idolpx/meatloaf/wiki/Meatloaf-Server-Setup-and-Configuation).
+The names of files and directories must be lowercase: the script does not tell
+if they are not.
+
+**JSON of nginx**, with names as they are and the size of the files:
+
+```nginx
+server {
+    listen 8080;
+    root /srv/c64;
+    default_type application/octet-stream;
+
+    location / {
+        autoindex on;
+        autoindex_format json;
+    }
+}
+```
+
+In a directory with an `index.html` nginx gives that page, not the list.
+
 ## Fast loading
 
 Directories and programs are read with the JiffyDOS protocol, both from the PRG
@@ -80,13 +107,10 @@ goes at the speed of the KERNAL, or of its own fast loader.
 
 - Paths up to 250 characters, addresses of favorites up to 200, 60 favorites.
 - Very long directories stop when the memory is full: use `/`.
-- The links of an index page are found by Meatloaf, with a command added to its
-  firmware in December 2026 (`hq`). With an older one the C64 has to read the
-  whole page: it works, but http-server puts 65 KB of icons in it.
-- `http://` servers without an index page cannot be browsed: an ordinary web
-  site gives no files. For `dav://`
-  Meatloaf uses the `displayname` property: servers that do not send it give an
-  empty list, try `http://`.
+- `http://` works only with the servers above: an ordinary web site gives no
+  files, but a program or a disk image can be opened with its full address.
+- For `dav://` Meatloaf uses the `displayname` property: servers that do not send
+  it give an empty list.
 - Directories with characters outside ASCII cannot be entered (except on web
   servers): Meatloaf shows them as `xn--...`.
 - A program is loaded where the file says and started with RUN if it is at

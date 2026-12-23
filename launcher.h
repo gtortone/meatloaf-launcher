@@ -6,7 +6,7 @@
  *
  * Text is kept in PETSCII everywhere in RAM: it is what the keyboard gives and
  * what Meatloaf sends and expects on the bus (it maps PETSCII <-> UTF-8 itself).
- * Only what comes straight from a server (HTML, PROPFIND) and the config file
+ * Only what comes straight from a server (JSON, PROPFIND) and the config file
  * are ASCII, converted by asc2pet() / pet2asc().
  */
 #ifndef LAUNCHER_H
@@ -155,6 +155,7 @@ byte fav_save(void);            /* 0 if ok. Leaves the drive in "/" */
 extern byte io_fast;            /* set by io_talk: JiffyDOS found */
 void __fastcall__ io_talk(byte d, byte sa);
 byte io_get(void);
+void __fastcall__ io_skip(byte c);       /* read up to c, or to the end */
 void io_untalk(void);
 
 /* ---- launch.s ------------------------------------------------------------ */

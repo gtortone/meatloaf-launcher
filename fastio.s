@@ -10,7 +10,7 @@
 ; releases DATA, so interrupts are off and the lines where the VIC stops the
 ; CPU (one in eight) are avoided.
 
-        .export         _io_talk, _io_get, _io_untalk, _io_fast
+        .export         _io_talk, _io_get, _io_skip, _io_untalk, _io_fast
         .export         io_base, io_low, io_fix
         .import         popa
         .importzp       tmp1
@@ -29,6 +29,7 @@ io_base:        .res    1       ; PORT with all the bus lines released
 io_low:         .res    1       ; the same with DATA low
 io_fix:         .res    1       ; see READ_BITS
 talk:           .res    1
+skip:           .res    1
 sa:             .res    1
 
         .code
@@ -171,6 +172,17 @@ _io_get:
 @more:  lda     tmp1
         ldx     #0
         rts
+
+; void __fastcall__ io_skip (unsigned char c);
+; Read up to C, or to the end
+_io_skip:
+        sta     skip
+@next:  jsr     _io_get
+        ldy     STATUS
+        bne     @done
+        cmp     skip
+        bne     @next
+@done:  rts
 
 ; void io_untalk (void);
 _io_untalk      = UNTLK

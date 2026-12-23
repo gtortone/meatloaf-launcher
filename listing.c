@@ -5,19 +5,14 @@
  * Directory listings, loaded a bit at a time so that the user can move around
  * while the rest is still coming over the serial bus.
  *
- * There are four sources:
+ * There are three sources:
  *  - BASIC: the "$" of the drive, for everything Meatloaf can browse itself
- *    (flash, SD, TNFS, FTP, SMB, NFS, disk images, archives...). Web servers
- *    made for Meatloaf answer in this format too.
- *  - LINKS: the drive cannot list an http:// directory, but it can get the
- *    index page of the server: the entries are its links. Meatloaf finds them
- *    ("hq" command of its HTTP client) and only those come over the bus.
- *  - HTML:  the same for a firmware without that command: the C64 reads all of
- *    the page. Slow, some servers put 60 KB of icons in it.
+ *    (flash, SD, TNFS, FTP, SMB, NFS, disk images, archives...). A web server
+ *    with the script of Meatloaf answers in this format too.
+ *  - JSON:  a web server with the format of nginx, "autoindex_format json".
  *  - DAV:   PROPFIND listing from the N: network device (16).
  */
 
-#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <cbm.h>
@@ -25,7 +20,7 @@
 
 #define NAME_MAX  200
 
-enum { SRC_NONE, SRC_BASIC, SRC_LINKS, SRC_HTML, SRC_DAV };
+enum { SRC_NONE, SRC_BASIC, SRC_JSON, SRC_DAV };
 
 Entry **entries;
 unsigned entry_count;
@@ -46,11 +41,6 @@ static byte list_dev, list_sa;  /* where the listing comes from */
 static char web_buf[256];
 static char line[256];
 static char show[NAME_MAX + 1];
-
-/* HTML scanner state */
-static byte html_state;
-static byte html_len;
-static byte html_quote;
 
 void list_init(void)
 {
@@ -338,98 +328,116 @@ static byte basic_line(void)
     return 1;
 }
 
-/* ---- HTML index ----------------------------------------------------------- */
+/* ---- JSON listing --------------------------------------------------------- */
 
-/* line has the target of a link: add it if it is a file of this directory */
-static void html_link(void)
+/* Characters of the page, in ASCII */
+#define J_QUOTE    0x22
+#define J_COMMA    0x2C
+#define J_COLON    0x3A
+#define J_BEGIN    0x5B         /* [ */
+#define J_ESCAPE   0x5C
+#define J_END      0x5D         /* ] */
+#define J_OBJ_END  0x7D         /* } */
+#define J_DIR      0x64         /* "directory" */
+#define J_NAME     0x6E         /* "name" */
+#define J_SIZE     0x73         /* "size" */
+#define J_TYPE     0x74         /* "type" */
+#define J_UNICODE  0x75
+
+/* Read a string in line, after the opening quote */
+static void json_name(void)
 {
-    static const char amp[] = { 0x26, 0x61, 0x6D, 0x70, 0x3B };     /* &amp; */
-    char *s = line;
-    char *base, *p;
-    char type[4];
-    byte n, kind;
+    byte n = 0;
+    byte c;
 
-    /* &amp; to & */
-    for (p = s, base = s; *p; ++p) {
-        *base++ = *p;
-        if (memcmp(p, amp, 5) == 0)
-            p += 4;
+    for (;;) {
+        c = io_get();
+        if (c == J_QUOTE || cbm_k_readst())
+            break;
+        if (c == J_ESCAPE) {
+            c = io_get();
+            if (c == J_UNICODE) {       /* \u00xx: a control character */
+                io_get();
+                io_get();
+                c = hex(asc2pet(io_get())) << 4;
+                c |= hex(asc2pet(io_get()));
+            }
+        }
+        if (n < 254)
+            line[n++] = c;
     }
-    *base = 0;
-    if (!url_escape(s, 0))
-        return;
-
-    if (s[0] == '.' && s[1] == '/')
-        s += 2;
-    base = web_url("");
-    if (strstr(s, "://") == NULL)
-        base = after_host(base);
-    if (*s == '/' || strstr(s, "://") != NULL) {
-        /* Absolute: only what is below here */
-        n = strlen(base);
-        if (strncmp(s, base, n) != 0)
-            return;
-        s += n;
-    }
-    if (!*s || *s == '.' || strpbrk(s, "?#:"))
-        return;                 /* parent, sort links, mailto:... */
-
-    kind = K_OTHER;
-    n = strlen(s);
-    if (s[n - 1] == '/') {
-        s[n - 1] = 0;
-        kind = K_DIR;
-        strcpy(type, "dir");
-    }
-    if (strchr(s, '/'))
-        return;
-    if (kind != K_DIR)
-        kind = classify_name(s, type);
-
-    /* Icon and name are often two links to the same file */
-    if (entry_count && strcmp(entry(entry_count - 1)->name, s) == 0)
-        return;
-    add_entry(s, type, kind, NO_BLOCKS);
+    line[n] = 0;
 }
 
-/* 0 at the end of the page */
-static byte html_step(void)
+/* Of the other strings the first letter is enough */
+static byte json_letter(void)
 {
-    static const char href[] = { 0x68, 0x72, 0x65, 0x66, 0x3D };   /* href= */
-    byte budget = 120;
-    byte c, st;
+    byte c = io_get();
 
+    if (c != J_QUOTE)
+        io_skip(J_QUOTE);
+    return c;
+}
+
+/* Read an entry, 0 at the end of the listing:
+   { "name":"a.prg", "type":"file", "mtime":"Tue, ... GMT", "size":1234 }, */
+static byte json_line(void)
+{
+    unsigned long size = 0;
+    unsigned blocks = NO_BLOCKS;
+    byte kind = K_OTHER;
+    byte key = 0;
+    byte value = 0;
+    byte c;
+    char type[4];
+
+    line[0] = 0;
     do {
         c = io_get();
-        st = cbm_k_readst();
-        if (st & 0x83)
-            return 0;
-        if (html_state < 5) {
-            if (html_state < 4 && c >= 0x41 && c <= 0x5A)
-                c += 0x20;
-            html_state = (c == href[html_state]) ? html_state + 1
-                                                 : (c == href[0]);
-            html_len = 0;
-            html_quote = 0;
-        } else if (!html_len && !html_quote && (c == 0x22 || c == 0x27)) {
-            html_quote = c;
-        } else if ((html_quote && c == html_quote) ||
-                   (!html_quote && (c == 0x3E || c <= 0x20))) {
-            line[html_len] = 0;
-            html_state = 0;
-            html_link();
-            return st == 0;
-        } else if (html_len < 254) {
-            line[html_len++] = c;
+        if (c == J_QUOTE) {
+            if (value && key == J_NAME) {
+                json_name();
+            } else {
+                c = json_letter();
+                if (!value)
+                    key = c;
+                else if (key == J_TYPE && c == J_DIR)
+                    kind = K_DIR;
+                c = 0;
+            }
+        } else if (c == J_COLON) {
+            value = 1;
+        } else if (c == J_COMMA) {
+            value = 0;
+        } else if (c >= '0' && c <= '9' && value && key == J_SIZE) {
+            size = (size << 3) + (size << 1) + (c - '0');
+            blocks = 0;
         }
-    } while (st == 0 && --budget);
-    return st == 0;
+        if (c == J_END || cbm_k_readst())
+            return 0;
+    } while (c != J_OBJ_END);
+
+    if (blocks == 0) {
+        /* Of 256 bytes, as in the listing of a Meatloaf server */
+        if (size > 0xFFFE00UL)
+            blocks = NO_BLOCKS - 1;
+        else
+            blocks = (unsigned)((size + 255) >> 8);
+    }
+    if (url_escape(line, 1)) {
+        if (kind == K_DIR)
+            strcpy(type, "dir");
+        else
+            kind = classify_name(line, type);
+        add_entry(line, type, kind, blocks);
+    }
+    return 1;
 }
 
-/* ---- Links found by Meatloaf ----------------------------------------------- */
+/* ---- Size of a file on a web server ----------------------------------------- */
 
-/* Read one link in line. 0 at the end */
-static byte read_link(void)
+/* Read one line of the answer, in ASCII. 0 at the end */
+static byte read_line(void)
 {
     byte n = 0;
     byte c;
@@ -445,61 +453,11 @@ static byte read_link(void)
     return cbm_k_readst() == 0;
 }
 
-static byte links_line(void)
-{
-    byte more = read_link();
-
-    html_link();
-    return more;
-}
-
 static void __fastcall__ write_line(const char *s)
 {
     while (*s)
         cbm_k_bsout(*s++);
     cbm_k_bsout(0x0D);
-}
-
-enum { LINKS_NO, LINKS_NONE, LINKS_OK };
-
-/* Ask for the links of the page. LINKS_NO if this firmware cannot, LINKS_NONE
-   if it can but there are none (or there was an error) */
-static byte links_open(void)
-{
-    static const char error[] = { 0x48, 0x54, 0x4D, 0x4C, 0x20 };  /* HTML */
-    byte r = LINKS_NONE;
-    byte more;
-
-    /* On this secondary address an URL is a HTTP client that takes commands */
-    list_sa = LFN_DATA;
-    if (cbm_open(LFN_DATA, dev, LFN_DATA, web_url("")) == 0 &&
-        cbm_k_ckout(LFN_DATA) == 0) {
-        write_line("s");                /* send the request */
-        write_line("hq[*]@href a");     /* href of all the <a> */
-        cbm_k_clrch();
-        io_talk(dev, LFN_DATA);
-        more = read_link();
-        io_untalk();
-        if (isdigit(line[0]) && isdigit(line[1]) && isdigit(line[2]) &&
-            !line[3]) {
-            /* Without the command the answer is the HTTP status, "200" */
-            r = LINKS_NO;
-        } else if (memcmp(line, error, 5) != 0 && (more || line[0])) {
-            /* The line is empty for an <a> without href */
-            html_link();
-            if (more) {
-                src = SRC_LINKS;
-                lfn_open = 1;
-                list_dev = dev;
-                return LINKS_OK;
-            }
-            r = LINKS_OK;               /* just one, it is all here */
-        }
-    }
-    cbm_k_clrch();
-    cbm_k_close(LFN_DATA);
-    list_sa = 0;
-    return r;
 }
 
 /* Size in blocks of 256 bytes (rounded down) of a file on a web server, from
@@ -514,17 +472,18 @@ unsigned __fastcall__ web_size(const char *name)
     unsigned long size;
     byte more;
 
+    /* On this secondary address an URL is a HTTP client that takes commands */
     if (cbm_open(LFN_DATA, dev, LFN_DATA, web_url(name)) == 0 &&
         cbm_k_ckout(LFN_DATA) == 0) {
         write_line("m head");
         write_line("s");
         cbm_k_clrch();
         io_talk(dev, LFN_DATA);
-        /* The status, then the headers. read_link makes them lowercase */
-        more = read_link();
+        /* The status, then the headers. read_line makes them lowercase */
+        more = read_line();
         if (line[0] == '2') {
             while (more) {
-                more = read_link();
+                more = read_line();
                 if (memcmp(line, length, sizeof(length)) == 0) {
                     size = atol(line + sizeof(length));
                     if (size)
@@ -667,31 +626,14 @@ byte list_open(void)
         io_untalk();
         if (c == 0x01)
             return 0;
-        list_close();
-        if (!is_web()) {
-            strcpy(status, "Not a directory");
-            return 1;
-        }
-        /* A page. Only now, since servers made for Meatloaf give a listing to
-           a plain request, and may not like the one of links_open */
-        c = links_open();
-        if (c == LINKS_OK)
+        if (c == J_BEGIN && is_web()) {
+            src = SRC_JSON;
             return 0;
-        if (c == LINKS_NONE) {
-            strcpy(status, "No files in this page");
-            return 1;
         }
-        /* Read it all, from the start */
-        list_sa = 0;
-        if (cbm_open(LFN_DATA, d, 0, web_url(""))) {
-            cbm_k_close(LFN_DATA);
-            strcpy(status, "Device not present");
-            return 1;
-        }
-        src = SRC_HTML;
-        html_state = 0;
-        lfn_open = 1;
-        return 0;
+        list_close();
+        strcpy(status, is_web() ? "No Meatloaf or JSON list here"
+                                : "Not a directory");
+        return 1;
     }
     io_untalk();
     list_close();
@@ -717,8 +659,7 @@ byte list_step(void)
     }
     bad_talks = 0;
     if (src == SRC_BASIC)      more = basic_line();
-    else if (src == SRC_LINKS) more = links_line();
-    else if (src == SRC_HTML)  more = html_step();
+    else if (src == SRC_JSON)  more = json_line();
     else                       more = dav_line();
     io_untalk();
     if (!more || list_full) {
