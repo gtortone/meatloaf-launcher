@@ -557,9 +557,19 @@ static byte edit_fav(void)
     return 0;
 }
 
+/* Saving favorites that were not read would lose the ones in the file */
+static byte favs_ready(void)
+{
+    if (!fav_read)
+        scr_status("Favorites not read: F7 F3 to try again", COL_ERROR);
+    return fav_read;
+}
+
 /* 1 if the file was written: the drive is not where it was */
 static byte __fastcall__ add_fav(const char *url)
 {
+    if (!favs_ready())
+        return 0;
     if (url != edit_url)
         strcpy(edit_url, url);
     edit_name[0] = 0;
@@ -584,7 +594,7 @@ static void change_fav(void)
     byte i = sel;
     byte n;
 
-    if (!fav_count)
+    if (!fav_count || !favs_ready())
         return;
     strcpy(edit_name, fav_name(i));
     strcpy(edit_url, fav_url(i));
@@ -605,6 +615,7 @@ static void change_fav(void)
 static void no_drive(void)
 {
     fav_count = 0;
+    fav_read = 0;
     show_favs();
     scr_status("No drive found: F3 to try again", COL_ERROR);
 }
@@ -626,6 +637,7 @@ static void next_drive(void)
     fav_load();
     fav_sel = 0;
     show_favs();
+    favs_ready();
 }
 
 /* ---- Main ------------------------------------------------------------------------- */
@@ -665,6 +677,8 @@ static byte __fastcall__ favs_key(byte k)
         return 1;
     }
     if (k == 'd' && fav_count) {
+        if (!favs_ready())
+            return 1;
         scr_status("Delete it?   D=yes   RUN/STOP=no", COL_ERROR);
         confirm = 1;
         return 1;
@@ -707,6 +721,8 @@ static byte __fastcall__ browse_key(byte k)
         load_list(sel);
         return 1;
     case KEY_F5:
+        if (!favs_ready())
+            return 1;
         list_close();
         loading = 0;
         len = strlen(path);
@@ -863,6 +879,7 @@ void main(void)
     } else {
         fav_load();
         show_favs();
+        favs_ready();
     }
 
     for (;;) {

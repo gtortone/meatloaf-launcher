@@ -59,7 +59,8 @@ When typing an address F3 changes the scheme, the left arrow key types `_` and
 SHIFT + up arrow types `~`.
 
 Favorites are saved in `/launcher.cfg` on the Meatloaf flash, a text file with
-one `name|address` per line.
+one `name|address` per line. If the file could not be read (no drive, or an error)
+favorites cannot be changed until F3 reads it, so that nothing in it is lost.
 
 ## Web servers
 

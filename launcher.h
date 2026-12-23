@@ -141,6 +141,7 @@ void list_close(void);
 #define FAV_URL_MAX   200
 
 extern byte fav_count;
+extern byte fav_read;           /* 0: not all in memory, do not save them */
 char * __fastcall__ fav_name(byte i);
 char * __fastcall__ fav_url(byte i);
 byte __fastcall__ fav_add(const char *name, const char *url);

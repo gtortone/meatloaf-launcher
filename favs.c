@@ -14,6 +14,7 @@
 #define FAV_MAX   60
 
 byte fav_count;
+byte fav_read;
 
 static char buf[FAV_BUF];       /* name 0 url 0 name 0 url 0 ... */
 static char *end = buf;
@@ -81,36 +82,59 @@ static void add_line(void)
         fav_add(line, url);
 }
 
-void fav_load(void)
+/* Set fav_read if all of the file was read, or if there is no file */
+static void read_file(void)
 {
     byte n = 0;
+    byte got = 0;
+    byte tries = 3;
     byte c, st;
 
+    do {
+        if (ml_cmd("cd", cd_root))
+            return;
+        st = 0x80;
+        if (cbm_open(LFN_DATA, dev, LFN_DATA, "launcher.cfg,s,r") == 0) {
+            io_talk(dev, LFN_DATA);
+            do {
+                c = io_get();
+                st = cbm_k_readst();
+                if (st & 0x83)
+                    break;
+                got = 1;
+                if (c == 0x0A || c == 0x0D) {
+                    line[n] = 0;
+                    add_line();
+                    n = 0;
+                } else if (n < sizeof(line) - 1) {
+                    line[n++] = asc2pet(c);
+                }
+            } while (st == 0);
+            line[n] = 0;
+            add_line();
+            io_untalk();
+        }
+        cbm_k_close(LFN_DATA);
+        c = ml_status(dev);
+        if (got) {
+            fav_read = (st & 0x83) == 0;        /* or it stopped in the middle */
+            return;
+        }
+        if (c == 62) {
+            fav_read = 1;                       /* file not found */
+            return;
+        }
+        /* Nothing, but no error: the drive was busy, or the file is empty */
+    } while (--tries);
+    fav_read = c == 0 && (st & 0x80) == 0;
+}
+
+void fav_load(void)
+{
     end = buf;
     fav_count = 0;
-
-    if (ml_cmd("cd", cd_root) == 0 &&
-        cbm_open(LFN_DATA, dev, LFN_DATA, "launcher.cfg,s,r") == 0) {
-        io_talk(dev, LFN_DATA);
-        do {
-            c = io_get();
-            st = cbm_k_readst();
-            if (st & 0x83)
-                break;
-            if (c == 0x0A || c == 0x0D) {
-                line[n] = 0;
-                add_line();
-                n = 0;
-            } else if (n < sizeof(line) - 1) {
-                line[n++] = asc2pet(c);
-            }
-        } while (st == 0);
-        line[n] = 0;
-        add_line();
-        io_untalk();
-    }
-    cbm_k_close(LFN_DATA);
-    ml_status(dev);
+    fav_read = 0;
+    read_file();
 
     if (fav_count == 0) {
         fav_add("Flash", "/");
