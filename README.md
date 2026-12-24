@@ -72,7 +72,33 @@ does not read those pages (HTML). The server has to give one of these two lists:
 The names of files and directories must be lowercase: the script does not tell
 if they are not.
 
-**JSON of nginx**, with names as they are and the size of the files:
+**JSON of nginx** (`autoindex_format json`), with names as they are and the size of
+the files: see the [example](#nginx-http-and-https).
+
+## Sharing your files
+
+Some ways to put a directory with PRG and CRT files on the network from a Linux
+machine. In the examples the files are in `/srv/c64`, the address of the machine
+is `192.168.1.10` and its public name, where a certificate is needed, is
+`c64.example.com`.
+
+| Server | Address in the launcher |
+|---|---|
+| nginx | `http://192.168.1.10:8080` `https://c64.example.com` |
+| rclone | `dav://192.168.1.10:8081` `davs://c64.example.com:8443` |
+| rclone | `ftp://192.168.1.10:2121` `sftp://c64:secret@192.168.1.10:2022` |
+| tnfsd | `tnfs://192.168.1.10` |
+
+With `https://` and `davs://` use a certificate from a known authority,
+like the one of [Let's Encrypt](#certificate): Meatloaf refuses self-signed ones.
+With `https://` the name in the address must also be the one in the certificate, so
+an IP address does not work.
+
+The examples without a password are for the home network only.
+
+### nginx: HTTP and HTTPS
+
+In `/etc/nginx/conf.d/c64.conf`:
 
 ```nginx
 server {
@@ -88,6 +114,113 @@ server {
 ```
 
 In a directory with an `index.html` nginx gives that page, not the list.
+
+For HTTPS, once there is a [certificate](#certificate), add:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name c64.example.com;
+    ssl_certificate     /etc/ssl/c64/cert.pem;
+    ssl_certificate_key /etc/ssl/c64/key.pem;
+
+    root /srv/c64;
+    default_type application/octet-stream;
+
+    location / {
+        autoindex on;
+        autoindex_format json;
+    }
+}
+```
+
+Then check and reload:
+
+    sudo nginx -t && sudo systemctl reload nginx
+
+### rclone: WebDAV, FTP and SFTP
+
+[rclone](https://rclone.org) serves a local directory, or any cloud storage it is
+configured for (`remote:path` in place of `/srv/c64`), without other setup.
+
+WebDAV:
+
+    rclone serve webdav /srv/c64 --addr :8081 --read-only
+
+WebDAV over HTTPS, with a password:
+
+    rclone serve webdav /srv/c64 --addr :8443 --read-only \
+        --user c64 --pass secret \
+        --cert /etc/ssl/c64/cert.pem --key /etc/ssl/c64/key.pem
+
+The address is then `davs://c64:secret@c64.example.com:8443`.
+
+FTP:
+
+    rclone serve ftp /srv/c64 --addr :2121 --passive-port 30000-30100 --read-only
+
+If there is a firewall open the passive ports too.
+
+SFTP, that is encrypted and needs no certificate:
+
+    rclone serve sftp /srv/c64 --addr :2022 --read-only --user c64 --pass secret
+
+The address is `sftp://c64:secret@192.168.1.10:2022`.
+
+### tnfsd: TNFS
+
+Get [tnfsd](https://github.com/FujiNetWIFI/tnfsd) from its
+[releases](https://github.com/FujiNetWIFI/tnfsd/releases), or build it (on Debian and
+Ubuntu it needs `build-essential` and `xa65`):
+
+    git clone https://github.com/FujiNetWIFI/tnfsd
+    cd tnfsd/src
+    make OS=LINUX
+
+Then, `-r` is for read-only:
+
+    ../bin/tnfsd -r /srv/c64
+
+It uses port 16384, TCP and UDP. TNFS has no encryption: keep it in the home
+network, or share only what can be public.
+
+### Certificate
+
+[acme.sh](https://github.com/acmesh-official/acme.sh) gets a free certificate from
+[Let's Encrypt](https://letsencrypt.org) and renews it. A domain name is needed.
+As root:
+
+    curl https://get.acme.sh | sh -s email=me@example.com
+    . ~/.acme.sh/acme.sh.env
+    acme.sh --set-default-ca --server letsencrypt
+
+Then ask for the certificate, in one of these two ways:
+
+- the machine can be reached from the Internet on port 80, where nginx has a
+  `server` with `server_name c64.example.com`:
+
+      acme.sh --issue --nginx -d c64.example.com --keylength ec-256
+
+- the machine is only in the home network: the proof is a DNS record, that acme.sh
+  writes with the API of the [DNS provider](https://github.com/acmesh-official/acme.sh/wiki/dnsapi).
+  With Cloudflare:
+
+      export CF_Token="..." CF_Account_ID="..."
+      acme.sh --issue --dns dns_cf -d c64.example.com --keylength ec-256
+
+  The name can point to the local address, `192.168.1.10`.
+
+Last, copy it where the servers read it. acme.sh does it again, with the reload,
+at each renewal:
+
+    mkdir -p /etc/ssl/c64
+    acme.sh --install-cert -d c64.example.com --ecc \
+        --key-file /etc/ssl/c64/key.pem \
+        --fullchain-file /etc/ssl/c64/cert.pem \
+        --reloadcmd "systemctl reload nginx"
+
+rclone has to be started again to use a new certificate, and the user that runs it
+must be able to read `key.pem`.
 
 ## Fast loading
 
