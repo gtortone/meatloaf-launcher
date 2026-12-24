@@ -24,14 +24,14 @@ enum { SCREEN_FAVS, SCREEN_BROWSE };
 
 static byte screen;
 static byte loading;
-static unsigned sel;            /* selected line */
+static unsigned sel;            /* selected line. In a directory it may be not
+                                   loaded yet */
 static unsigned first;          /* first line shown */
 static byte fav_sel;
 
 static byte root_len;           /* path up to here is the favorite */
 static byte depth;
 static unsigned saved_sel[MAX_DEPTH];
-static unsigned want_sel;       /* line to select when it gets loaded */
 static unsigned drawn_count;
 
 static byte confirm;            /* key already pressed once */
@@ -44,6 +44,9 @@ static const byte kind_color[] = {
 };
 
 /* ---- Drawing --------------------------------------------------------------- */
+
+/* Lines to keep before the selected one, when the directory is read again */
+#define KEEP_LINES  300
 
 static unsigned count(void)
 {
@@ -110,19 +113,31 @@ static void __fastcall__ draw_row(unsigned i)
 
 static void draw_info(void)
 {
-    static char info[41];
+    static char info[56];
     const char *s = "";
     byte len;
 
     if (screen == SCREEN_BROWSE) {
-        strcpy(info, utoa5(entry_count));
-        strcat(info, list_full ? " files, memory full" :
-                     loading   ? " files, loading..."  : " files");
+        if (loading && sel >= entry_count && sel) {
+            strcpy(info, utoa5(entry_count - list_skip));
+            strcat(info, " files, going to");
+            strcat(info, utoa5(sel + 1));
+        } else if (list_full || entry_first) {
+            /* Not all in memory */
+            strcpy(info, utoa5(sel + 1));
+            strcat(info, " of");
+            strcat(info, utoa5(entry_count));
+            if (list_full || loading)
+                strcat(info, "+");
+        } else {
+            strcpy(info, utoa5(entry_count));
+            strcat(info, loading ? " files, loading..." : " files");
+        }
         if (filter[0]) {
             strcat(info, "  /");
             strncat(info, filter, 12);
         }
-        if (entry_count)
+        if (sel < entry_count)
             s = show_name(entry(sel)->name);
     } else {
         info[0] = 0;
@@ -178,20 +193,36 @@ static void show_error(void)
     scr_status(status[0] ? status : "Error", COL_ERROR);
 }
 
+static byte __fastcall__ load_list(unsigned want);
+
+/* Put the selected line in the middle */
+static void set_first(void)
+{
+    unsigned from = screen == SCREEN_FAVS ? 0 : entry_first;
+
+    first = sel - from > LIST_ROWS / 2 ? sel - LIST_ROWS / 2 : from;
+}
+
 static void __fastcall__ select(unsigned i)
 {
     unsigned n = count();
     unsigned old = sel;
 
+    if (sel >= n && i)          /* not here yet: only HOME */
+        return;
+    if (screen == SCREEN_BROWSE && i < entry_first) {
+        busy();
+        load_list(i);           /* not here anymore */
+        return;
+    }
     if (!n)
         return;
     if (i >= n)
         i = n - 1;
     sel = i;
-    want_sel = 0;
     if (i < first || i >= first + LIST_ROWS) {
         /* Not line by line: redrawing it all is slow */
-        first = i > LIST_ROWS / 2 ? i - LIST_ROWS / 2 : 0;
+        set_first();
         draw_list();
     } else if (i != old) {
         draw_row(old);
@@ -223,12 +254,17 @@ static byte __fastcall__ load_list(unsigned want)
     byte r;
 
     screen = SCREEN_BROWSE;
-    sel = first = 0;
+    sel = want;
+    first = want < LIST_ROWS ? 0 : want - LIST_ROWS / 2;
     scan_path();
-    r = list_open();            /* clears the entries */
+    list_clear(want > KEEP_LINES ? want - KEEP_LINES : 0);
+    r = list_open();
+    if (r) {
+        list_clear(0);
+        sel = first = 0;
+    }
     loading = !r;
     draw_all();
-    want_sel = want;
     if (r)
         show_error();
     return r;
@@ -419,7 +455,6 @@ static void __fastcall__ open_url(const char *url)
     len = strlen(path);
     depth = 0;
     filter[0] = 0;
-    want_sel = 0;
 
     /* A program: run it from its directory. The host is not a file name */
     p = strrchr(path, '/');
@@ -433,7 +468,8 @@ static void __fastcall__ open_url(const char *url)
         if (cd_path())
             show_error();
         else {
-            entry_count = 0;
+            list_clear(0);
+            sel = first = 0;
             screen = SCREEN_BROWSE;
             launch(edit_url, NO_BLOCKS);
             load_list(0);
@@ -535,7 +571,7 @@ static void __fastcall__ activate(byte run)
     Entry *e;
     byte kind;
 
-    if (!count())
+    if (sel >= count())
         return;
     if (screen == SCREEN_FAVS) {
         fav_sel = sel;
@@ -685,13 +721,16 @@ static void __fastcall__ jump_to(char c)
 {
     unsigned n = count();
     unsigned i = sel;
-    unsigned left = n;
+    unsigned from = screen == SCREEN_FAVS ? 0 : entry_first;
+    unsigned left = n - from;
     const char *s;
     char k;
 
+    if (sel >= n)
+        return;
     while (left--) {
         if (++i >= n)
-            i = 0;
+            i = from;
         s = screen == SCREEN_FAVS ? fav_name(i) : show_name(entry(i)->name);
         k = *s;
         if ((byte)k >= 0xC1 && (byte)k <= 0xDA)
@@ -735,6 +774,36 @@ static byte __fastcall__ favs_key(byte k)
     return 0;
 }
 
+/* The selected line will not come: go to the last one, or list it all again if
+   nothing was kept */
+static void select_last(void)
+{
+    if (entry_count == entry_first) {
+        if (sel)
+            load_list(0);
+        return;
+    }
+    sel = entry_count - 1;
+    if (sel < first || sel >= first + LIST_ROWS)
+        set_first();
+    draw_list();
+    draw_info();
+}
+
+/* If the memory is full, make room while the cursor goes down */
+static void go_on(void)
+{
+    byte r;
+
+    if (screen != SCREEN_BROWSE || loading)
+        return;
+    r = list_next(sel);
+    if (r == NEXT_OK)
+        loading = 1;
+    else if (r == NEXT_ERROR)
+        show_error();
+}
+
 static byte __fastcall__ browse_key(byte k)
 {
     byte len;
@@ -748,7 +817,10 @@ static byte __fastcall__ browse_key(byte k)
         if (loading) {          /* keep what is already here */
             list_close();
             loading = 0;
-            draw_info();
+            if (sel >= entry_count)
+                select_last();
+            else
+                draw_info();
         }
         return 1;
     case KEY_SH_RETURN:
@@ -888,19 +960,26 @@ static void __fastcall__ handle_key(byte k)
 /* Load some more of the directory and show it */
 static void load_more(void)
 {
+    static byte tick;
     byte old_loading = loading;
 
     loading = list_step();
+    if (list_skip && (++tick & 3) == 0)
+        draw_info();
     while (entry_count != drawn_count) {
-        if (drawn_count < first + LIST_ROWS)
+        if (drawn_count >= first && drawn_count < first + LIST_ROWS)
             draw_row(drawn_count);
         ++drawn_count;
         if (drawn_count == 1 || (drawn_count & 15) == 0)
             draw_info();
     }
-    if (want_sel && want_sel < entry_count)
-        select(want_sel);
+    if (!loading)
+        go_on();
     if (old_loading && !loading) {
+        if (sel >= entry_count && sel) {
+            select_last();
+            return;
+        }
         draw_info();
         if (!entry_count)
             scr_status(filter[0] ? "No matching files" : "No files here",
@@ -929,7 +1008,9 @@ void main(void)
         if (loading)
             load_more();
         k = cbm_k_getin();
-        if (k)
+        if (k) {
             handle_key(k);
+            go_on();
+        }
     }
 }

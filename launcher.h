@@ -108,10 +108,14 @@ typedef struct {
     char     name[1];           /* as Meatloaf wants it back; URL encoded on web */
 } Entry;
 
+/* Lines are counted from the beginning of the directory, but only the ones from
+   entry_first to entry_count - 1 are in memory */
 extern Entry **entries;         /* grows down: use entry(i) */
-#define entry(i) (entries[-1 - (int)(i)])
+#define entry(i) (entries[-1 - (int)((i) - entry_first)])
+extern unsigned entry_first;
 extern unsigned entry_count;
-extern byte list_full;
+extern unsigned list_skip;      /* lines still to read again, up to entry_count */
+extern byte list_full;          /* there is more, but no room: see list_next() */
 extern char filter[17];
 
 extern char path[256];          /* always ends with '/' */
@@ -134,9 +138,15 @@ char * __fastcall__ show_name(const char *name);
 
 unsigned __fastcall__ web_size(const char *name);
 
-byte list_open(void);           /* 0 if ok, else status has the reason */
+void __fastcall__ list_clear(unsigned start);   /* the first line to keep */
+/* Read from entry_count on. 0 if ok, else status has the reason */
+byte list_open(void);
 byte list_step(void);           /* load a bit more; 0 when the list is complete */
 void list_close(void);
+/* When full and the line sel is in the second half of the memory, forget the
+   oldest lines and go on reading. Returns NEXT_... */
+enum { NEXT_NO, NEXT_OK, NEXT_ERROR };
+byte __fastcall__ list_next(unsigned sel);
 
 /* ---- favs.c -------------------------------------------------------------- */
 

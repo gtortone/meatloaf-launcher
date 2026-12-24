@@ -50,6 +50,14 @@ An address can also be a disk image or a program: a program is started at once.
 | / | | show only names with a text |
 | RUN/STOP | | stop loading the directory |
 
+A directory can have more files than the memory can hold (500-900, it depends on
+the names): `812 of 1300+` means that there are others after the 1300 read so far.
+They are read while the cursor goes down, in place of the first ones. Going back
+to those, or into the directory again, takes longer because Meatloaf can only
+send the list from the beginning: HOME or RUN/STOP give up and show the first
+files. CLR goes to the last file read so far, letters look only in the files in
+memory and `/` in the whole directory.
+
 D asks before deleting: D again to do it, RUN/STOP or any other key to go back.
 
 Joystick, in port 1 or 2: up and down move, left and right change page, fire

@@ -24,7 +24,9 @@
 enum { SRC_NONE, SRC_BASIC, SRC_JSON, SRC_DAV };
 
 Entry **entries;
+unsigned entry_first;
 unsigned entry_count;
+unsigned list_skip;
 byte list_full;
 char filter[17];
 
@@ -37,6 +39,7 @@ static byte *arena;             /* entries go up from here... */
 static byte *top;               /* ...while entries[] comes down */
 static byte src;
 static byte lfn_open;
+static unsigned full_time;      /* when the memory got full, see now() */
 static byte bad_talks;          /* times in a row the drive did not answer */
 static byte list_dev, list_sa;  /* where the listing comes from */
 
@@ -224,8 +227,8 @@ static void __fastcall__ add_entry(const char *name, const char *type,
 
     if (!len || !matches(name))
         return;
-    if (top + sizeof(Entry) + len > (byte *)(entries - entry_count - 1)) {
-        list_full = 1;
+    if (list_skip) {
+        --list_skip;
         return;
     }
     e->blocks = blocks;
@@ -233,8 +236,11 @@ static void __fastcall__ add_entry(const char *name, const char *type,
     strcpy(e->type, type);
     strcpy(e->name, name);
     top += sizeof(Entry) + len;
-    entries[-1 - (int)entry_count] = e;
+    entry(entry_count) = e;
     ++entry_count;
+    /* Stop while there is still room for any name: none is lost */
+    if (top + sizeof(Entry) + 256 > (byte *)&entry(entry_count))
+        list_full = 1;
 }
 
 /* ---- BASIC listing -------------------------------------------------------- */
@@ -541,6 +547,57 @@ void list_close(void)
     src = SRC_NONE;
 }
 
+/* Time in units of 256/60 seconds */
+static unsigned now(void)
+{
+    return ((unsigned)PEEK(160) << 8) | PEEK(161);
+}
+
+void __fastcall__ list_clear(unsigned start)
+{
+    top = arena;
+    entry_first = entry_count = start;
+    list_full = 0;
+}
+
+/* Forget the first n lines */
+static void __fastcall__ drop(unsigned n)
+{
+    byte *from = (byte *)entry(entry_first + n);
+    unsigned size = from - arena;
+    Entry **p = entries;
+    Entry **q = entries - n;
+    Entry **last = &entry(entry_count - 1);
+
+    memmove(arena, from, top - from);
+    top -= size;
+    do {
+        --p;
+        --q;
+        *p = (Entry *)((byte *)*q - size);
+    } while (q != last);        /* cc65 2.19 fails with a 16 bit --counter */
+    entry_first += n;
+}
+
+byte __fastcall__ list_next(unsigned sel)
+{
+    unsigned n = entry_count - entry_first;
+
+    if (!list_full || sel - entry_first <= n / 2)
+        return NEXT_NO;
+    /* Servers close a connection that is not read for a while, often after a
+       minute. It would look like the end of the directory */
+    if (src == SRC_NONE || (is_web() && now() - full_time > 10)) {
+        if (list_open()) {
+            list_full = 1;
+            return NEXT_ERROR;
+        }
+    }
+    drop(n / 4);
+    list_full = 0;
+    return NEXT_OK;
+}
+
 byte list_open(void)
 {
     byte d = dev;
@@ -548,8 +605,7 @@ byte list_open(void)
 
     list_close();
     list_sa = 0;
-    top = arena;
-    entry_count = 0;
+    list_skip = entry_count;
     list_full = 0;
     bad_talks = 0;
 
@@ -635,9 +691,11 @@ byte list_step(void)
         else                       more = dav_line();
     } while (more && !list_full && --n && !PEEK(198));
     io_untalk();
-    if (!more || list_full) {
+    if (!more) {
+        list_full = 0;          /* it was the last one */
         list_close();
         return 0;
     }
-    return 1;
+    full_time = now();
+    return !list_full;
 }
