@@ -31,6 +31,7 @@ char filter[17];
 char path[256];
 byte cont_pos;
 byte cont_kind;
+byte cont_tape;
 
 static byte *arena;             /* entries go up from here... */
 static byte *top;               /* ...while entries[] comes down */
@@ -148,6 +149,7 @@ void scan_path(void)
 
     cont_pos = 0;
     cont_kind = K_DIR;
+    cont_tape = 0;
     while (*p) {
         ++p;                    /* skip the '/' */
         e = strchr(p, '/');
@@ -160,6 +162,7 @@ void scan_path(void)
             if (!cont_pos)
                 cont_pos = p - path;
             cont_kind = k;
+            cont_tape = memcmp(type, "tap", 3) == 0;
         }
         p = e;
     }

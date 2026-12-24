@@ -118,6 +118,7 @@ extern char path[256];          /* always ends with '/' */
 extern byte cont_pos;           /* offset in path of the outermost disk image or
                                    archive, 0 if not inside one */
 extern byte cont_kind;          /* K_DISK or K_ARCHIVE, the innermost */
+extern byte cont_tape;          /* it is a tape */
 
 void list_init(void);
 byte __fastcall__ classify_name(const char *name, char *type);

@@ -250,6 +250,11 @@ goes at the speed of the KERNAL, or of its own fast loader.
 - A program is loaded where the file says and started with RUN if it is at
   $0801. Otherwise it is left in memory at the READY prompt, for a SYS.
 - Programs that load over $0334-$03FB, where the loader is, cannot be started.
+- A `.tap` shows one program at a time: F3 for the next one. Meatloaf gives the
+  programs but nothing on the cassette port, so games with their own tape loader
+  cannot work: the launcher tells when a program looks like one (it loads below
+  $0400 or it is very short) or like one of the other parts (not a BASIC
+  program). RETURN again loads it anyway.
 
 ## License
 

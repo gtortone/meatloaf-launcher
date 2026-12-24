@@ -314,8 +314,24 @@ static void __fastcall__ draw_bar(unsigned blocks)
     bar_pages = blocks ? blocks : 1;
 }
 
+/* Meatloaf gives the programs of a tape one at a time, but nothing on the
+   cassette port. What most games have first is a small loader that reads the
+   rest from there: it would wait forever. It starts by itself from low memory,
+   or it is a few lines of BASIC. The other parts cannot start alone.
+   0 if the program seems good */
+static const char * __fastcall__ tape_problem(unsigned addr, unsigned blocks)
+{
+    if (addr < 0x0400 || (addr == 0x0801 && blocks <= 2))
+        return "Needs a datasette. RETURN=load anyway";
+    if (addr != 0x0801)
+        return "Part of a tape. RETURN=load anyway";
+    return 0;
+}
+
 static void __fastcall__ launch(const char *name, unsigned blocks)
 {
+    const char *problem = 0;
+    byte check = cont_tape && !confirm;
     unsigned addr;
     char type[4];
 
@@ -345,20 +361,31 @@ static void __fastcall__ launch(const char *name, unsigned blocks)
             name = drive_name(name);
         }
     }
-    if (fast_drive) {
+    if (fast_drive || check) {
         if (cbm_open(LFN_DATA, dev, 0, name) == 0) {
             io_talk(dev, 0);
             addr = io_get();
             addr |= (unsigned)io_get() << 8;
-            if (cbm_k_readst() == 0 && io_fast) {
-                draw_bar(blocks);
-                joy_off();
-                launch_fast(addr);
+            if (cbm_k_readst() == 0) {
+                if (check)
+                    problem = tape_problem(addr, blocks);
+                if (!problem && io_fast) {
+                    draw_bar(blocks);
+                    joy_off();
+                    launch_fast(addr);
+                }
             }
             io_untalk();
         }
         cbm_k_close(LFN_DATA);
-    } else {
+    }
+    if (problem) {
+        draw_all();
+        scr_status(problem, COL_ERROR);
+        confirm = 1;
+        return;
+    }
+    if (!fast_drive) {
         joy_off();
         launch_load(dev, name);
         joy_on();
