@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <cbm.h>
+#include <peekpoke.h>
 #include "launcher.h"
 
 #define NAME_MAX  200
@@ -39,7 +40,8 @@ static byte bad_talks;          /* times in a row the drive did not answer */
 static byte list_dev, list_sa;  /* where the listing comes from */
 
 static char web_buf[256];
-static char line[256];
+char io_row[256];           /* also written by fastio.s */
+#define line io_row
 static char show[NAME_MAX + 1];
 
 void list_init(void)
@@ -193,43 +195,16 @@ char * __fastcall__ show_name(const char *name)
     return show;
 }
 
-/* ASCII to PETSCII, escaping what cannot go in a URL sent on the bus: a comma
-   would end the file name. If all is set the name is not a URL yet: escape any
-   character with a special meaning too. 0 if it does not fit */
-static byte __fastcall__ url_escape(char *s, byte all)
-{
-    static const char digits[] = "0123456789abcdef";
-    static char tmp[NAME_MAX + 1];
-    const char *p = s;
-    byte n = 0;
-    byte c;
-
-    while ((c = *p++) != 0) {
-        if (n > NAME_MAX - 3)
-            return 0;
-        if (c <= ' ' || c == ',' || c == '"' || c >= 0x7F ||
-            (all && (c == '%' || c == '#' || c == '?'))) {
-            tmp[n++] = '%';
-            tmp[n++] = digits[c >> 4];
-            tmp[n++] = digits[c & 15];
-        } else {
-            tmp[n++] = asc2pet(c);
-        }
-    }
-    tmp[n] = 0;
-    strcpy(s, tmp);
-    return 1;
-}
-
 /* ---- Entries ------------------------------------------------------------- */
 
 static byte __fastcall__ matches(const char *name)
 {
-    const char *s = show_name(name);
+    const char *s;
     byte i;
 
     if (!filter[0])
         return 1;
+    s = show_name(name);
     for (; *s; ++s) {
         for (i = 0; filter[i] && fold(s[i]) == fold(filter[i]); ++i) ;
         if (!filter[i])
@@ -505,34 +480,25 @@ unsigned __fastcall__ web_size(const char *name)
 /* "NAME/          SIZE": 0 at the end */
 static byte dav_line(void)
 {
-    byte n = 0;
+    byte n, len;
     byte c, st, kind;
     unsigned size, mul;
     char *p;
     char type[4];
 
-    for (;;) {
-        c = io_get();
+    do {                        /* rows end with CR LF: skip the empty ones */
+        n = len = io_line();
         st = cbm_k_readst();
         if (st & 0x83)
             return 0;
-        if (c == 0x0A || c == 0x0D)
-            break;
-        if (c == 0x9B)
-            c = ' ';            /* names over 30 characters are on two rows */
-        if (n < 254)
-            line[n++] = c;
-        if (st)
-            break;
-    }
-    while (n && line[n - 1] == ' ')
-        --n;
-    line[n] = 0;
+    } while (!n && !st);
 
-    p = strrchr(line, ' ');
-    if (p) {
+    while (n && line[n - 1] != ' ')
+        --n;                    /* start of the size, it is short */
+    if (n) {
+        p = line + n - 1;
         size = atoi(p + 1);
-        c = fold(line[n - 1]);
+        c = fold(line[len - 1]);
         mul = 0;                /* bytes: round to blocks */
         if (c == 'k') mul = 4;
         if (c == 'm') mul = 4096;
@@ -645,6 +611,7 @@ byte list_open(void)
 byte list_step(void)
 {
     byte more = 0;
+    byte n = 6;
 
     if (src == SRC_NONE)
         return 0;
@@ -658,9 +625,12 @@ byte list_step(void)
         return 0;
     }
     bad_talks = 0;
-    if (src == SRC_BASIC)      more = basic_line();
-    else if (src == SRC_JSON)  more = json_line();
-    else                       more = dav_line();
+    /* Addressing the drive takes time: read some, if no key is waiting */
+    do {
+        if (src == SRC_BASIC)      more = basic_line();
+        else if (src == SRC_JSON)  more = json_line();
+        else                       more = dav_line();
+    } while (more && !list_full && --n && !PEEK(198));
     io_untalk();
     if (!more || list_full) {
         list_close();

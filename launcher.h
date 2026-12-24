@@ -127,6 +127,8 @@ byte is_web(void);              /* listed by the launcher, not by the drive */
 /* path (dav:// changed to http://) + name into web_buf */
 char * __fastcall__ web_url(const char *name);
 /* Name to show on screen: %xx decoded on web */
+/* names.s: ASCII name to PETSCII, with %xx where needed. 0 if too long */
+byte __fastcall__ url_escape(char *s, byte all);
 char * __fastcall__ show_name(const char *name);
 
 unsigned __fastcall__ web_size(const char *name);
@@ -157,6 +159,8 @@ extern byte io_fast;            /* set by io_talk: JiffyDOS found */
 void __fastcall__ io_talk(byte d, byte sa);
 byte io_get(void);
 void __fastcall__ io_skip(byte c);       /* read up to c, or to the end */
+extern char io_row[256];
+byte io_line(void);             /* a row in io_row, without the spaces at the end */
 void io_untalk(void);
 
 /* ---- launch.s ------------------------------------------------------------ */

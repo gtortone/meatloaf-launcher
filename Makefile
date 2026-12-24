@@ -9,7 +9,7 @@ LD65   ?= ld65
 PYTHON ?= python3
 
 CFLAGS  = -t c64 -Oirs -Cl
-SRC     = main.c listing.c meatloaf.c favs.c screen.c joystick.s fastio.s launch.s
+SRC     = main.c listing.c meatloaf.c favs.c screen.c joystick.s fastio.s names.s launch.s
 
 all: mll64.prg mll64.crt
 

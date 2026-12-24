@@ -10,9 +10,10 @@
 ; releases DATA, so interrupts are off and the lines where the VIC stops the
 ; CPU (one in eight) are avoided.
 
-        .export         _io_talk, _io_get, _io_skip, _io_untalk, _io_fast
+        .export         _io_talk, _io_get, _io_skip, _io_line, _io_untalk, _io_fast
         .export         io_base, io_low, io_fix
         .import         popa
+        .import         _io_row
         .importzp       tmp1
 
         .include        "fastio.inc"
@@ -30,6 +31,7 @@ io_low:         .res    1       ; the same with DATA low
 io_fix:         .res    1       ; see READ_BITS
 talk:           .res    1
 skip:           .res    1
+len:            .res    1
 sa:             .res    1
 
         .code
@@ -183,6 +185,46 @@ _io_skip:
         cmp     skip
         bne     @next
 @done:  rts
+
+; unsigned char io_line (void);
+; Read a row of a listing of the network device in io_row, up to a CR or a LF or to
+; the end, without the spaces at the end. Give its length
+_io_line:
+        lda     #0
+        sta     len
+@next:  jsr     _io_get
+        ldy     STATUS
+        beq     @char
+        cpy     #$40            ; the last one is good
+        bne     @end
+@char:  cmp     #$0D
+        beq     @end
+        cmp     #$0A
+        beq     @end
+        cmp     #$9B            ; names over 30 characters are on two rows
+        bne     @store
+        lda     #$20
+@store: ldy     len
+        cpy     #254
+        bcs     @full
+        sta     _io_row,y
+        inc     len
+@full:  lda     STATUS
+        beq     @next
+
+@end:   ldy     len
+        lda     #$20
+@trim:  dey
+        cpy     #$FF
+        beq     @done
+        cmp     _io_row,y
+        beq     @trim
+@done:  iny
+        lda     #0
+        sta     _io_row,y
+        tya
+        ldx     #0
+        rts
 
 ; void io_untalk (void);
 _io_untalk      = UNTLK

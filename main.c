@@ -848,11 +848,11 @@ static void load_more(void)
     byte old_loading = loading;
 
     loading = list_step();
-    if (entry_count != drawn_count) {
+    while (entry_count != drawn_count) {
         if (drawn_count < first + LIST_ROWS)
-            draw_row(entry_count - 1);
+            draw_row(drawn_count);
         ++drawn_count;
-        if (drawn_count == 1 || (drawn_count & 7) == 0)
+        if (drawn_count == 1 || (drawn_count & 15) == 0)
             draw_info();
     }
     if (want_sel && want_sel < entry_count)
