@@ -15,6 +15,7 @@
 #include <string.h>
 #include <cbm.h>
 #include "launcher.h"
+#include "version.h"
 
 #define MAX_DEPTH  16
 #define PATH_MAX   250
@@ -49,10 +50,20 @@ static unsigned count(void)
     return screen == SCREEN_FAVS ? fav_count : entry_count;
 }
 
+static const char version[] = VERSION;
+
 static void draw_title(void)
 {
     static char title[41] = " Meatloaf Launcher             drive    ";
 
+    byte i;
+
+    /* The tag alone, with a + if there is something more. All of it is in the
+       help */
+    for (i = 0; i < 11 && version[i] && version[i] != '-'; ++i)
+        title[19 + i] = version[i];
+    if (version[i] == '-')
+        title[19 + i] = '+';
     title[37] = dev >= 10 ? '1' : ' ';
     title[38] = '0' + dev % 10;
     scr_color = COL_FRAME;
@@ -815,6 +826,11 @@ static void show_help(void)
     for (i = 0; i < sizeof(help) / sizeof(help[0]); ++i) {
         scr_color = help[i][0] == ' ' ? COL_TEXT : COL_DIR;
         scr_put(0, i + 2, 40, help[i]);
+    }
+    scr_color = COL_DIM;
+    if (version[0]) {
+        scr_put(0, 23, 8, "Version");
+        scr_put(8, 23, 32, version);
     }
     scr_status("Press a key", COL_DIM);
     scr_color = COL_FRAME;

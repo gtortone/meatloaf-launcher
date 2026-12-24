@@ -13,7 +13,8 @@ addresses, browse them, enter disk images and archives, run programs.
 
     make
 
-needs [cc65](https://cc65.github.io) and python3, and gives:
+needs [cc65](https://cc65.github.io) and python3. The version shown in the title
+and in the help (F1) is the git tag; without git use `make VERSION=v1.1`. It gives:
 
 - `mll64.prg`: copy it to the Meatloaf flash or SD, then `LOAD"MLL64.PRG",8` and `RUN`
 - `mll64.crt`: Magic Desk cartridge (type 19). It copies the PRG to RAM and

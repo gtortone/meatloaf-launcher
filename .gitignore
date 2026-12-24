@@ -6,6 +6,7 @@
 *.prg
 *.crt
 cartboot.bin
+version.h
 
 # Editors
 *~
