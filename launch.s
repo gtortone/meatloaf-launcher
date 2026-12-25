@@ -3,7 +3,8 @@
 
 ; LOAD a program and RUN it as BASIC would do.
 ;
-; The LOAD overwrites the launcher, so it is done from the cassette buffer.
+; The LOAD overwrites the launcher, so it is done from the cassette buffer, or
+; from the stack with JiffyDOS: some programs load over the cassette buffer.
 ; If nothing was loaded yet (file not found...) the launcher is still there and
 ; gets control back.
 
@@ -22,12 +23,14 @@ SETNAM  = $FFBD
 CLOSE   = $FFC3
 LOAD    = $FFD5
 CINT    = $FF81
+VICINIT = $E5A0                 ; default registers
 
 VARTAB  = $2D                   ; end of the BASIC program
 BASIC   = $0801
 EAL     = $AE                   ; load address
 TEMP    = $A5                   ; free when the cassette is not used
 LFN     = 2                     ; LFN_DATA
+ALL_RAM = $33                   ; for $01. Only to write: some is still ROM
 
 BAR     = $07C0 + 8             ; progress bar in the last row, 25 characters
 DIGITS  = $07C0 + 34            ; three digits after it
@@ -37,6 +40,9 @@ BARCODE = $02A7                 ; free memory for what draws the bar
 BARCODE_MAX = $0300 - BARCODE
 STUB    = $0334
 STUB_MAX = $03FC - STUB
+FAST    = $0100                 ; the stack needs the rest of the page
+FAST_MAX = $D8
+CIA_IRQ = $DC0D
 
         .code
 
@@ -45,6 +51,9 @@ STUB_MAX = $03FC - STUB
 _launch_fast:
         sta     EAL
         stx     EAL+1
+        lda     #0
+        jsr     SETMSG
+        ldx     EAL+1
         lda     io_base
         sta     f_base+1 - f_run + fast_stub
         lda     io_low
@@ -53,6 +62,11 @@ _launch_fast:
         sta     f_fix+1 - f_run + fast_stub
         cpx     #>BASIC
         bcs     @bar
+        lda     #<f_auto        ; it could load on the screen, too: do not clear
+        sta     f_cint+1 - f_run + fast_stub    ; it at the end. Only the video
+        lda     #>f_auto        ; chip now, the drive does not wait long
+        sta     f_cint+2 - f_run + fast_stub
+        jsr     VICINIT
         lda     #$A0            ; loaded so low that it could be over the code
         sta     f_page - f_run + fast_stub      ; of the bar: LDY #0, NOP
         lda     #0
@@ -65,12 +79,17 @@ _launch_fast:
         sta     BARCODE-1,x
         dex
         bne     @copyb
-@load:  ldx     #fast_size
+@load:  sei                     ; the stack is not used from here
+        ldx     #fast_size
 @copy:  lda     fast_stub-1,x
-        sta     STUB-1,x
+        sta     a:FAST-1,x      ; not in the zero page
         dex
         bne     @copy
-        jmp     STUB
+        lda     #$7F            ; the KERNAL enables the interrupts to close the
+        sta     CIA_IRQ         ; file: too early if the program has a vector
+        dex
+        txs
+        jmp     FAST
 
 ; unsigned char __fastcall__ launch_load (unsigned char d, const char *name);
 ; With the LOAD of the KERNAL, or of a cartridge that replaces it
@@ -97,13 +116,11 @@ _launch_load:
         rts
 
 ; Start the program: X, Y = end address
-.macro  START
+.macro  START   cint
         .local  end_lo, end_hi, ready
         stx     end_lo+1
         sty     end_hi+1
-        lda     #0
-        jsr     SETMSG
-        jsr     CINT            ; default screen and colors
+cint:   jsr     CINT            ; default screen and colors
         jsr     $E3BF           ; init the BASIC zero page
 end_lo: lda     #0
         sta     VARTAB
@@ -122,7 +139,7 @@ ready:  jsr     $A644           ; not a BASIC program: NEW and READY.
         .data
 
 fast_stub:
-        .org    STUB
+        .org    FAST
 f_run:  sei
         ldy     #0
         sty     BASIC           ; to see if something is loaded here
@@ -145,31 +162,51 @@ f_fix:  eor     #0              ; 50
         asl                     ; C = DATA, N = CLK
         bmi     f_last
         lda     TEMP
+        ldx     #ALL_RAM        ; write below the hardware registers, too
+        stx     $01
         sta     (EAL),y
+        ldx     #$36
+        stx     $01
         inc     EAL
         bne     f_loop
         inc     EAL+1
+        sec
+        beq     f_last          ; end of the memory, but not of the file: error
 f_page: jsr     BARCODE         ; gives Y = 0 and Z = 1
         beq     f_loop
 
-f_last: lda     #$37
-        sta     $01
-        bcs     f_error
+f_last: ldx     #ALL_RAM
+        stx     $01
+        bcs     f_rom
         lda     TEMP
         sta     (EAL),y
+f_rom:  lda     #$37
+        sta     $01
+        bcs     f_error
         jsr     f_close
         ldx     EAL
         ldy     EAL+1
         inx
         bne     f_go
         iny
-f_go:   START
+f_go:   START   f_cint
 
 f_close:
         jsr     UNTLK
         lda     #LFN
-        cli
         jmp     CLOSE
+
+; Instead of CINT when the load address is low. The program may start from the
+; vectors it has just loaded, IRQ for example: give it the time to do it before
+; touching anything
+f_auto: lda     #$81
+        sta     CIA_IRQ
+        cli
+@wait:  dex
+        bne     @wait
+        dey
+        bne     @wait
+        rts
 
 f_error:                        ; the launcher is not there anymore
         jsr     f_close
@@ -183,7 +220,7 @@ f_error:                        ; the launcher is not there anymore
 f_end:
         .reloc
 fast_size = f_end - f_run
-        .assert fast_size <= STUB_MAX, error, "stub too big"
+        .assert fast_size <= FAST_MAX, error, "stub too big"
 
 ; Every page the bar goes on by bar_step / bar_pages: 100 / pages of the file
 ; for a percentage, 1 / 4 for the kilobytes when the size is not known
@@ -262,7 +299,9 @@ s_name: ldx     #0
         lda     #0
         jsr     LOAD
         bcs     s_fail
-        START
+        lda     #0
+        jsr     SETMSG
+        START   s_cint
 s_fail: ldx     #$36            ; the launcher runs with BASIC ROM off
         stx     $01
         rts

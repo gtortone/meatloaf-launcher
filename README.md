@@ -258,7 +258,11 @@ goes at the speed of the KERNAL, or of its own fast loader.
   servers): Meatloaf shows them as `xn--...`.
 - A program is loaded where the file says and started with RUN if it is at
   $0801. Otherwise it is left in memory at the READY prompt, for a SYS.
-- Programs that load over $0334-$03FB, where the loader is, cannot be started.
+- With JiffyDOS programs can use the memory from $02A7 to $FFFF, and start by
+  themselves from the vectors they load. Without it they cannot load over
+  $0334-$03FB, where the loader is, nor go over $CFFF (about 200 blocks from
+  $0801): the LOAD of the KERNAL would write to the registers of the hardware,
+  serial bus included. The launcher tells when a program is too big.
 - A `.tap` shows one program at a time: F3 for the next one. Meatloaf gives the
   programs but nothing on the cassette port, so games with their own tape loader
   cannot work: the launcher tells when a program looks like one (it loads below

@@ -375,13 +375,24 @@ static const char * __fastcall__ tape_problem(unsigned addr, unsigned blocks)
     return 0;
 }
 
+/* The loader of launch.s can write to all the memory. The LOAD of the KERNAL
+   writes to the registers of the hardware from $D000 on, serial bus included:
+   the C64 would stop while it is loading */
+#define END_FAST   0x100        /* pages */
+#define END_KERNAL 0xD0
+static const char too_big[] = "Too big for the C64. RETURN=load anyway";
+
 static void __fastcall__ launch(const char *name, unsigned blocks)
 {
     const char *problem = 0;
     byte check = cont_tape && !confirm;
     unsigned addr;
+    unsigned pages;
     char type[4];
+    byte is_crt;                /* it goes to a cartridge, not to the memory */
 
+    classify_name(name, type);
+    is_crt = memcmp(type, "crt", 3) == 0;
     scr_clear_rows(ROW_INFO, 4);
     scr_color = COL_TEXT;
     scr_put(0, ROW_NAME, 40, show_name(name));
@@ -390,9 +401,8 @@ static void __fastcall__ launch(const char *name, unsigned blocks)
     loading = 0;
 
     if (is_web()) {
-        /* For the progress bar. A CRT goes to the cartridge, without a bar */
-        classify_name(name, type);
-        if (blocks == NO_BLOCKS && fast_drive && memcmp(type, "crt", 3) != 0)
+        /* For the progress bar */
+        if (blocks == NO_BLOCKS && fast_drive && !is_crt)
             blocks = web_size(name);
         name = web_url(name);
     } else {
@@ -408,7 +418,16 @@ static void __fastcall__ launch(const char *name, unsigned blocks)
             name = drive_name(name);
         }
     }
-    if (fast_drive || check) {
+    /* For sure not less than this: blocks are rounded up, 254 bytes on a disk */
+    pages = 0;
+    if (!confirm && !is_crt && blocks && blocks != NO_BLOCKS) {
+        pages = blocks - 1;
+        if (cont_kind == K_DISK)
+            pages -= blocks >> 6;
+    }
+    if (!fast_drive && pages > END_KERNAL)
+        problem = too_big;
+    if (!problem && (fast_drive || check)) {
         if (cbm_open(LFN_DATA, dev, 0, name) == 0) {
             io_talk(dev, 0);
             addr = io_get();
@@ -416,6 +435,12 @@ static void __fastcall__ launch(const char *name, unsigned blocks)
             if (cbm_k_readst() == 0) {
                 if (check)
                     problem = tape_problem(addr, blocks);
+                if (!problem && pages) {
+                    if (pages + (addr >> 8) > END_FAST)
+                        problem = too_big;
+                    else if (addr < 0x02A7)     /* KERNAL variables, stack */
+                        problem = "Loads over the loader. RETURN=try it";
+                }
                 if (!problem && io_fast) {
                     draw_bar(blocks);
                     joy_off();
