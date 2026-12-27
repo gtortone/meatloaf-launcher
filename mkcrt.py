@@ -4,7 +4,7 @@
 
 """Build a Magic Desk CRT (type 19) that copies a PRG to RAM and runs it.
 
-usage: mkcrt.py cartboot.bin mll64.prg mll64.crt
+usage: mkcrt.py cartboot.bin launcher.prg mll64.crt
 """
 import struct
 import sys

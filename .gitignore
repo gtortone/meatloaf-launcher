@@ -13,3 +13,4 @@ version.h
 *.swp
 .vscode/
 .idea/
+decrunch.bin
