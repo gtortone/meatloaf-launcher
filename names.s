@@ -42,13 +42,13 @@ _url_escape:
         beq     @hex
         cmp     #$22            ; "
         beq     @hex
+        cmp     #$23            ; #, what follows would not be sent to the server
+        beq     @hex
         pha
         lda     tmp3
         beq     @plain
         pla
         cmp     #$25            ; %
-        beq     @hex
-        cmp     #$23            ; #
         beq     @hex
         cmp     #$3F            ; ?
         beq     @hex
