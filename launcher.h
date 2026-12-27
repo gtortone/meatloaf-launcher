@@ -29,6 +29,7 @@ typedef unsigned char byte;
 #define KEY_SH_RETURN 0x8D
 #define KEY_F3        0x86
 #define KEY_F5        0x87
+#define KEY_F6        0x8B
 #define KEY_F7        0x88
 #define KEY_F8        0x8C
 #define KEY_UP        0x91
@@ -182,6 +183,10 @@ byte __fastcall__ launch_load(byte d, const char *name);
 /* The same for a file already open as LFN_DATA, with JiffyDOS active and the
    load address already read. Never returns */
 void __fastcall__ launch_fast(unsigned addr);
+/* The programs started by launch_fast load their other files with JiffyDOS too,
+   if set. Call resident_copy before opening the file */
+extern byte resident;
+void __fastcall__ resident_copy(byte d);        /* resident.s */
 /* Progress bar of launch_fast, in the last row: every page loaded it goes on by
    bar_step / bar_pages */
 extern byte bar_step, bar_pages;

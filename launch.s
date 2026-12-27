@@ -12,6 +12,7 @@
         .export         _bar_step, _bar_pages, _bar_chars
         .import         popa
         .import         io_base, io_low, io_fix
+        .import         _resident, resident_vector
         .importzp       ptr1
 
         .include        "fastio.inc"
@@ -36,8 +37,8 @@ BAR     = $07C0 + 8             ; progress bar in the last row, 25 characters
 DIGITS  = $07C0 + 34            ; three digits after it
 DIGCOL  = DIGITS + $D400        ; their colors
 
-BARCODE = $02A7                 ; free memory for what draws the bar
-BARCODE_MAX = $0300 - BARCODE
+BARCODE = $0200                 ; what draws the bar, in the line buffer of
+BARCODE_MAX = $0259 - BARCODE   ; BASIC: resident.s needs the free memory
 STUB    = $0334
 STUB_MAX = $03FC - STUB
 FAST    = $0100                 ; the stack needs the rest of the page
@@ -74,7 +75,10 @@ _launch_fast:
         lda     #$EA
         sta     f_page+2 - f_run + fast_stub
         bne     @load
-@bar:   ldx     #bar_size
+@bar:   lda     _resident
+        beq     @nores
+        jsr     resident_vector
+@nores: ldx     #bar_size
 @copyb: lda     bar_stub-1,x
         sta     BARCODE-1,x
         dex

@@ -9,7 +9,8 @@ LD65   ?= ld65
 PYTHON ?= python3
 
 CFLAGS  = -t c64 -Oirs -Cl
-SRC     = main.c listing.c meatloaf.c favs.c screen.c joystick.s fastio.s names.s launch.s
+SRC     = main.c listing.c meatloaf.c favs.c screen.c joystick.s fastio.s names.s launch.s \
+          resident.s
 
 # From the git tag: 1.1 is v1.1, and 5 commits later v1.1-5-gcf470eb. Without git
 # (sources in a zip) it can be given: make VERSION=v1.1

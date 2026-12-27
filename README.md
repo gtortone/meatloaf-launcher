@@ -46,6 +46,7 @@ An address can also be a disk image or a program: a program is started at once.
 | SHIFT + RETURN | | run (disk image: first program) |
 | F3 | next drive | reload |
 | F5 | | add this directory to the favorites |
+| F6 (SHIFT + F5) | [fast LOAD](#games-with-more-files) on or off | fast LOAD on or off |
 | F7 | | back to the favorites |
 | F8 (SHIFT + F7) | exit to BASIC | exit to BASIC |
 | / | | show only names with a text |
@@ -245,7 +246,21 @@ not known or the file is over 63 KB the kilobytes are counted instead. There is 
 while Meatloaf sends a CRT to a cartridge.
 
 Only the program started by the launcher is loaded this way. What it loads later
-goes at the speed of the KERNAL, or of its own fast loader.
+goes at the speed of the KERNAL, or of its own fast loader, unless F6 is used.
+
+### Games with more files
+
+F6 switches on the fast LOAD for all the files, until F6 again or a reset: `fast`
+is shown in the title. A small routine stays in the memory of the C64 and takes
+the place of the LOAD of the KERNAL, so a game that starts with a short program
+loads the rest with JiffyDOS too.
+
+The routine is in $02A7-$02FF and in the cassette buffer ($0334-$03FC), the only
+memory that is free on most programs. If a game uses it for something else it
+stops: switch it off and start it again. It changes nothing for programs that have
+their own fast loader, that do not use the LOAD of the KERNAL, or that load below
+$0801 when started. During a LOAD the sprites are not shown and RUN/STOP does not
+work.
 
 ## Limits
 
@@ -260,7 +275,7 @@ goes at the speed of the KERNAL, or of its own fast loader.
 - A program is loaded where the file says and started with RUN if it is at
   $0801. Otherwise it is left in memory at the READY prompt, for a SYS.
 - With JiffyDOS programs can use the memory from $02A7 to $FFFF, and start by
-  themselves from the vectors they load. Without it they cannot load over
+  themselves from the vectors they load (see F6 for the exception). Without it they cannot load over
   $0334-$03FB, where the loader is, nor go over $CFFF (about 200 blocks from
   $0801): the LOAD of the KERNAL would write to the registers of the hardware,
   serial bus included. The launcher tells when a program is too big.

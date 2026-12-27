@@ -23,6 +23,8 @@
 
 enum { SCREEN_FAVS, SCREEN_BROWSE };
 
+byte resident;
+
 static byte screen;
 static byte loading;
 static unsigned sel;            /* selected line. In a directory it may be not
@@ -62,6 +64,7 @@ static void draw_title(void)
 
     byte i;
 
+    memcpy(title + 26, resident ? "fast" : "    ", 4);
     /* The tag alone, with a + if there is something more. All of it is in the
        help */
     for (i = 0; i < 11 && version[i] && version[i] != '-'; ++i)
@@ -429,6 +432,8 @@ static void __fastcall__ launch(const char *name, unsigned blocks)
     if (!fast_drive && pages > END_KERNAL)
         problem = too_big;
     if (!problem && (fast_drive || check)) {
+        if (resident && fast_drive)
+            resident_copy(dev);
         if (cbm_open(LFN_DATA, dev, 0, name) == 0) {
             io_talk(dev, 0);
             addr = io_get();
@@ -892,12 +897,13 @@ static byte __fastcall__ browse_key(byte k)
 /* All the keys, on a screen of its own. A directory that is loading waits */
 static void show_help(void)
 {
-    /* One string for each row from the third, "" is an empty row. A row that
+    /* One string for each row from the second, "" is an empty row. A row that
        does not start with a space is a title */
     static const char * const help[] = {
         "Everywhere",
         " CRSR HOME CLR   move, right/left: page",
         " RETURN          open or run",
+        " F6              fast LOAD for all files",
         " F7  F8          favorites, C64 BASIC",
         "",
         "Favorites",
@@ -923,7 +929,7 @@ static void show_help(void)
     scr_clear_rows(1, 24);
     for (i = 0; i < sizeof(help) / sizeof(help[0]); ++i) {
         scr_color = help[i][0] == ' ' ? COL_TEXT : COL_DIR;
-        scr_put(0, i + 2, 40, help[i]);
+        scr_put(0, i + 1, 40, help[i]);
     }
     scr_color = COL_DIM;
     if (version[0]) {
@@ -946,6 +952,19 @@ static void quit(void)
     joy_off();
     POKE(0x8004, 0);            /* never taken for the "CBM80" of a cartridge */
     __asm__("jmp $FCE2");
+}
+
+/* The programs loaded from now on do all their LOADs with JiffyDOS, or not */
+static void toggle_resident(void)
+{
+    if (!fast_drive && !resident) {
+        scr_status("The drive has no JiffyDOS", COL_ERROR);
+        return;
+    }
+    resident ^= 1;
+    draw_title();
+    scr_status(resident ? "Fast LOAD for all files, F6=off"
+                        : "Fast LOAD only for the first file", COL_DIR);
 }
 
 static void __fastcall__ handle_key(byte k)
@@ -986,6 +1005,9 @@ static void __fastcall__ handle_key(byte k)
         break;
     case KEY_CLR:
         select(count() - 1);
+        break;
+    case KEY_F6:
+        toggle_resident();
         break;
     case KEY_F8:
         quit();
