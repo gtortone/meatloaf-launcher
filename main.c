@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <cbm.h>
+#include <peekpoke.h>
 #include "launcher.h"
 #include "version.h"
 
@@ -897,7 +898,7 @@ static void show_help(void)
         "Everywhere",
         " CRSR HOME CLR   move, right/left: page",
         " RETURN          open or run",
-        " F7              favorites (home)",
+        " F7  F8          favorites, C64 BASIC",
         "",
         "Favorites",
         " A  E  D         add, edit, delete",
@@ -935,6 +936,16 @@ static void show_help(void)
     while (!cbm_k_getin()) ;
     scr_clear_rows(1, 24);
     draw_all();
+}
+
+/* Back to BASIC with a RESET: this program is not in memory for it anymore. The
+   cartridge is already off, and the drive stays in its directory */
+static void quit(void)
+{
+    list_close();
+    joy_off();
+    POKE(0x8004, 0);            /* never taken for the "CBM80" of a cartridge */
+    __asm__("jmp $FCE2");
 }
 
 static void __fastcall__ handle_key(byte k)
@@ -975,6 +986,9 @@ static void __fastcall__ handle_key(byte k)
         break;
     case KEY_CLR:
         select(count() - 1);
+        break;
+    case KEY_F8:
+        quit();
         break;
     default:
         if (k > ' ' && k < 0x60)

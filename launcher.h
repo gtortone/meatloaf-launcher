@@ -30,6 +30,7 @@ typedef unsigned char byte;
 #define KEY_F3        0x86
 #define KEY_F5        0x87
 #define KEY_F7        0x88
+#define KEY_F8        0x8C
 #define KEY_UP        0x91
 #define KEY_CLR       0x93
 #define KEY_LEFT      0x9D

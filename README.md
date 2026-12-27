@@ -47,6 +47,7 @@ An address can also be a disk image or a program: a program is started at once.
 | F3 | next drive | reload |
 | F5 | | add this directory to the favorites |
 | F7 | | back to the favorites |
+| F8 (SHIFT + F7) | exit to BASIC | exit to BASIC |
 | / | | show only names with a text |
 | RUN/STOP | | stop loading the directory |
 
