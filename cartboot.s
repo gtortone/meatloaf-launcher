@@ -77,7 +77,23 @@ loader_rom:
         ldx     #0
         stx     $D016
         jsr     $FDA3           ; what a RESET does without a cartridge
-        jsr     $FD50
+        lda     #0              ; as $FD50, that takes 2 seconds because it also
+        tay                     ; tests all the memory
+@clear: sta     $0002,y
+        sta     $0200,y
+        sta     $0300,y
+        iny
+        bne     @clear
+        lda     #<$033C         ; tape buffer
+        sta     $B2
+        lda     #>$033C
+        sta     $B3
+        lda     #>$0800         ; memory for BASIC: $0800-$9FFF
+        sta     $0282
+        lda     #>$A000         ; the low byte is 0
+        sta     $0284
+        lda     #>$0400         ; screen
+        sta     $0288
         jsr     $FD15
         jsr     $FF5B
         cli
@@ -93,3 +109,5 @@ loader_rom:
 
 r_pages: .byte  0
 r_end:   .word  0
+
+        .assert * <= $C100, error

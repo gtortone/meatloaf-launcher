@@ -96,17 +96,22 @@ byte __fastcall__ ml_probe(byte d)
 
 byte ml_find(void)
 {
+    byte start = PEEK(0xA2);
     byte d;
 
     dev = PEEK(0xBA);           /* the launcher was loaded from here */
     if (dev >= 8 && dev <= 15 && ml_probe(dev))
         return 1;
-    for (d = 8; d <= 15; ++d) {
-        if (ml_probe(d)) {
-            dev = d;
-            return 1;
+    /* From a cartridge it starts so fast after a reset that the drive could be
+       not ready: insist for 2 seconds */
+    do {
+        for (d = 8; d <= 15; ++d) {
+            if (ml_probe(d)) {
+                dev = d;
+                return 1;
+            }
         }
-    }
+    } while ((byte)(PEEK(0xA2) - start) < 120);
     dev = 8;
     return 0;
 }
