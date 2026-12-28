@@ -394,6 +394,7 @@ static void __fastcall__ launch(const char *name, unsigned blocks)
     unsigned pages;
     char type[4];
     byte is_crt;                /* it goes to a cartridge, not to the memory */
+    byte low = 0;               /* loads over the fast loader: KERNAL LOAD */
 
     classify_name(name, type);
     is_crt = memcmp(type, "crt", 3) == 0;
@@ -444,10 +445,14 @@ static void __fastcall__ launch(const char *name, unsigned blocks)
                 if (!problem && pages) {
                     if (pages + (addr >> 8) > END_FAST)
                         problem = too_big;
-                    else if (addr < 0x02A7)     /* KERNAL variables, stack */
-                        problem = "Loads over the loader. RETURN=try it";
                 }
-                if (!problem && io_fast) {
+                /* Over the KERNAL variables or the stack, where the fast
+                   loader runs: often a program that starts itself from the
+                   stack when the LOAD returns. The LOAD of the KERNAL, as with
+                   LOAD"",8,1, is what it expects */
+                if (!problem && addr < 0x02A7)
+                    low = 1;
+                else if (!problem && io_fast) {
                     draw_bar(blocks);
                     joy_off();
                     launch_fast(addr);
@@ -463,7 +468,8 @@ static void __fastcall__ launch(const char *name, unsigned blocks)
         confirm = 1;
         return;
     }
-    if (!fast_drive) {
+    if (!fast_drive || low) {
+        launch_low = low;
         joy_off();
         launch_load(dev, name);
         joy_on();

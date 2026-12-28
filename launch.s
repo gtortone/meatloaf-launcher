@@ -8,7 +8,7 @@
 ; If nothing was loaded yet (file not found...) the launcher is still there and
 ; gets control back.
 
-        .export         _launch_load, _launch_fast
+        .export         _launch_load, _launch_fast, _launch_low
         .export         _bar_step, _bar_pages, _bar_chars
         .import         popa
         .import         io_base, io_low, io_fix
@@ -24,6 +24,9 @@ SETNAM  = $FFBD
 CLOSE   = $FFC3
 LOAD    = $FFD5
 CINT    = $FF81
+INITBA  = $E3BF                 ; BASIC zero page and pointers
+OP_JSR  = $20
+OP_BIT  = $2C                   ; BIT abs: skips a JSR abs
 VICINIT = $E5A0                 ; default registers
 
 VARTAB  = $2D                   ; end of the BASIC program
@@ -109,6 +112,15 @@ _launch_load:
         sty     s_len+1 - s_run + slow_stub
         jsr     popa
         sta     s_dev+1 - s_run + slow_stub
+        ldx     #OP_BIT         ; CINT after the LOAD...
+        ldy     #OP_JSR
+        lda     _launch_low
+        beq     @mode
+        ldx     #OP_JSR         ; ...or the screen and BASIC before it
+        ldy     #OP_BIT
+@mode:  stx     s_pre1 - s_run + slow_stub
+        stx     s_pre2 - s_run + slow_stub
+        sty     s_cint - s_run + slow_stub
 
         ldx     #slow_size
 @copy:  lda     slow_stub-1,x
@@ -279,6 +291,9 @@ b_end:
 bar_size = b_end - b_run
         .assert bar_size <= BARCODE_MAX, error, "bar code too big"
 
+; Set by the C code before launch_load
+_launch_low:    .byte   0
+
 ; Set by the C code before launch_fast
 _bar_step  = b_step+1 - b_run + bar_stub
 _bar_pages = b_pages - b_run + bar_stub
@@ -288,6 +303,16 @@ slow_stub:
         .org    STUB
 s_run:  lda     #$37            ; BASIC ROM on: fast loaders may expect it
         sta     $01
+s_pre1: jsr     CINT            ; for a low program, as it may never return:
+        lda     $01FC           ; the screen as after a RESET, BASIC usable.
+        sta     s_sv1+1         ; INITBA writes in the stack too: the launcher
+        lda     $01FD           ; may need it, if the LOAD fails
+        sta     s_sv2+1
+s_pre2: jsr     INITBA
+s_sv1:  lda     #0
+        sta     $01FC
+s_sv2:  lda     #0
+        sta     $01FD
         lda     #0
         sta     BASIC
         sta     BASIC+1

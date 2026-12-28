@@ -180,6 +180,10 @@ void io_untalk(void);
 
 /* LOAD name,d,1 and RUN it. Returns only if the LOAD fails */
 byte __fastcall__ launch_load(byte d, const char *name);
+/* Set before launch_load for a program that loads below $02A7, over the stack
+   or the KERNAL variables: the screen and BASIC are set up before the LOAD, as
+   the program can take over while it loads, and not touched after it */
+extern byte launch_low;
 /* The same for a file already open as LFN_DATA, with JiffyDOS active and the
    load address already read. Never returns */
 void __fastcall__ launch_fast(unsigned addr);
