@@ -25,6 +25,8 @@ CLOSE   = $FFC3
 LOAD    = $FFD5
 CINT    = $FF81
 INITBA  = $E3BF                 ; BASIC zero page and pointers
+ILOAD   = $0330                 ; LOAD vector
+NLOAD   = $F4A5                 ; the LOAD of the KERNAL, after the vector
 OP_JSR  = $20
 OP_BIT  = $2C                   ; BIT abs: skips a JSR abs
 VICINIT = $E5A0                 ; default registers
@@ -121,6 +123,14 @@ _launch_load:
 @mode:  stx     s_pre1 - s_run + slow_stub
         stx     s_pre2 - s_run + slow_stub
         sty     s_cint - s_run + slow_stub
+
+        ; The LOAD of the KERNAL itself. A resident fast LOAD left by what
+        ; started the launcher (GOCart.64 with fastload) is in the cassette
+        ; buffer, where the stub goes: the vector would point into the stub.
+        lda     #<NLOAD
+        sta     ILOAD
+        lda     #>NLOAD
+        sta     ILOAD+1
 
         ldx     #slow_size
 @copy:  lda     slow_stub-1,x
