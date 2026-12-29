@@ -59,6 +59,18 @@ _launch_fast:
         stx     EAL+1
         lda     #0
         jsr     SETMSG
+
+        ; Without a resident fast LOAD of ours, not even the one left by what
+        ; started the launcher (GOCart.64 with fastload): the program may load
+        ; over it. A vector to a cartridge stays
+        lda     ILOAD+1
+        cmp     #>$0400
+        bcs     @vector
+        lda     #<NLOAD
+        sta     ILOAD
+        lda     #>NLOAD
+        sta     ILOAD+1
+@vector:
         ldx     EAL+1
         lda     io_base
         sta     f_base+1 - f_run + fast_stub

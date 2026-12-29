@@ -256,9 +256,11 @@ is shown in the title. A small routine stays in the memory of the C64 and takes
 the place of the LOAD of the KERNAL, so a game that starts with a short program
 loads the rest with JiffyDOS too.
 
-The routine is in $02A7-$02FF and in the cassette buffer ($0334-$03FC), the only
-memory that is free on most programs. If a game uses it for something else it
-stops: switch it off and start it again. It changes nothing for programs that have
+The routine is in $0293-$02A0, $02A7-$02FF and in the cassette buffer
+($0334-$03FF), the only memory that is free on most programs. Many compressed
+games use the cassette buffer while they unpack: the routine checks itself at
+each LOAD and, if it was overwritten, leaves the LOAD to the KERNAL, slower. Only
+if a game uses $0293-$02B1 it stops: switch it off and start it again. It changes nothing for programs that have
 their own fast loader, that do not use the LOAD of the KERNAL, or that load below
 $0801 when started. During a LOAD the sprites are not shown and RUN/STOP does not
 work.
